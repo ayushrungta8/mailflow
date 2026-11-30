@@ -12,29 +12,51 @@ export function readInboxGroup(folder) {
   return isUuid(accountId) && address.includes('@') ? { accountId, address } : null;
 }
 
+// Prefer an alias preserved in the delivery headers. Some providers only stamp the
+// primary mailbox there, so look at To before falling back to the primary address.
+const addressRows = `SELECT lower(trim(value)) AS address, 0 AS priority, position
+  FROM jsonb_array_elements_text(COALESCE(m.delivery_addresses, '[]')) WITH ORDINALITY AS entry(value, position)
+  UNION ALL
+  SELECT lower(trim(value->>'address')), 1, position
+  FROM jsonb_array_elements(COALESCE(m.to_addresses, '[]')) WITH ORDINALITY AS entry(value, position)`;
+
 export function groupAddressSql(account) {
-  return account.imap_host === 'imap.gmail.com' ? 'lower(trim(m.from_email))' : null;
+  if (account.imap_host === 'imap.gmail.com') return 'lower(trim(m.from_email))';
+  if (!/^imap(?:pro)?\.zoho\.[a-z.]+$/.test(account.imap_host || '')) return null;
+  const primary = account.email_address.toLowerCase();
+  // The primary address is passed as a SQL parameter by the caller.
+  return primary.includes('@') ? 'zoho' : null;
+}
+
+export function recipientAddressSql(primaryParam) {
+  return `(SELECT address FROM (${addressRows}) AS candidates
+    WHERE split_part(address, '@', 2) = split_part(${primaryParam}, '@', 2)
+      AND address ~ '^[^@[:space:]]+@[^@[:space:]]+$'
+    ORDER BY (address = ${primaryParam}), priority, position
+    LIMIT 1)`;
 }
 
 export async function listInboxGroups(userId, notPlaceholderSql) {
   const { rows: accounts } = await query(
-    'SELECT id, imap_host FROM email_accounts WHERE user_id = $1 AND enabled = true',
+    'SELECT id, email_address, imap_host FROM email_accounts WHERE user_id = $1 AND enabled = true',
     [userId],
   );
   const groups = await Promise.all(accounts.map(async account => {
     const addressSql = groupAddressSql(account);
     if (!addressSql) return null;
+    const recipient = addressSql === 'zoho';
+    const expression = recipient ? recipientAddressSql('$2') : addressSql;
     const { rows } = await query(`
       SELECT address, COUNT(*) FILTER (WHERE NOT is_read)::int AS unread
       FROM (
-        SELECT ${addressSql} AS address, m.is_read
+        SELECT ${expression} AS address, m.is_read
         FROM messages m
         WHERE m.account_id = $1 AND m.folder = 'INBOX' AND NOT m.is_deleted AND ${notPlaceholderSql}
       ) AS inbox
       WHERE address LIKE '%@%' AND length(address) < 200
       GROUP BY address ORDER BY unread DESC, address
-    `, [account.id]);
-    return { accountId: account.id, kind: 'sender', rows };
+    `, recipient ? [account.id, account.email_address.toLowerCase()] : [account.id]);
+    return { accountId: account.id, kind: recipient ? 'recipient' : 'sender', rows };
   }));
   return groups.filter(Boolean);
 }

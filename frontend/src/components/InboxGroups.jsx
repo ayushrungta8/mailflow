@@ -19,7 +19,8 @@ function groupFolder(accountId, address) {
 }
 
 export function inboxGroupKind(account) {
-  return account.imap_host === 'imap.gmail.com' ? 'sender' : null;
+  if (account.imap_host === 'imap.gmail.com') return 'sender';
+  return /^imap(?:pro)?\.zoho\.[a-z.]+$/.test(account.imap_host || '') ? 'recipient' : null;
 }
 
 export default function InboxGroups({ collapsed, renderFolders }) {
