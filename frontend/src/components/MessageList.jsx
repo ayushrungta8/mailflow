@@ -1,4 +1,4 @@
-import { INBOX_GROUP_PREFIX } from './InboxGroups.jsx';
+import { INBOX_GROUP_PREFIX, COMBINED_MAILBOXES } from './InboxGroups.jsx';
 import { Fragment, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState } from 'react';
 import AccountMark from './AccountMark.jsx';
 import { useTranslation } from 'react-i18next';
@@ -225,7 +225,8 @@ function MailboxList() {
   const listOrderKey = useStore(s => JSON.stringify(listOrderFor(s.listSort, selectedAccountId, selectedFolder)));
   const listOrder = useMemo(() => JSON.parse(listOrderKey), [listOrderKey]);
   const isInboxGroup = selectedFolder.startsWith(INBOX_GROUP_PREFIX);
-  const isFilteredMailbox = isInboxGroup;
+  const combinedMailbox = isUnified && COMBINED_MAILBOXES.find(([role]) => selectedFolder === '@mailbox/' + role);
+  const isFilteredMailbox = isInboxGroup || Boolean(combinedMailbox);
   const isAllInboxes = isUnified && !isSnoozedView && !isFilteredMailbox;
   // The Snoozed view lists single messages, each with when it comes back, and the server never
   // groups it; drawn as conversation rows it showed unread mail as read and repeated row keys.
@@ -550,6 +551,13 @@ function MailboxList() {
             // whatever backfill left behind: mail sent from another client, messages filed
             // from a phone, anything a server-side rule moved. Requiring the folder to be
             // empty meant it went stale permanently the moment it held one message.
+            for (const source of data.mailboxSources || []) {
+              const key = folderSyncKey(source.accountId, source.folder);
+              if (!shouldSyncFolder({ ...source, lastSyncedAt: folderSyncedAtRef.current.get(key) })) continue;
+              folderSyncedAtRef.current.set(key, Date.now());
+              api.syncFolder(source.accountId, source.folder)
+                .catch(err => console.error('Combined mailbox sync failed:', err.message));
+            }
             const syncKey = folderSyncKey(selectedAccountId, selectedFolder);
             if (shouldSyncFolder({
               accountId: selectedAccountId,
@@ -2710,6 +2718,7 @@ function MailboxList() {
   };
 
   const isDraftsFolder = (() => {
+    if (combinedMailbox?.[0] === 'drafts') return true;
     if (!selectedAccountId) return false;
     const account = accounts.find(a => a.id === selectedAccountId);
     if (!account) return false;
@@ -2899,6 +2908,7 @@ function MailboxList() {
     : selectedFolder;
   const label = searchQuery.trim()
     ? `Search: "${searchQuery}"`
+    : combinedMailbox ? combinedMailbox[1]
     : isInboxGroup ? selectedFolder.slice(selectedFolder.indexOf('/', INBOX_GROUP_PREFIX.length) + 1)
       : isSnoozedView ? t('sidebar.snoozed') : isUnified ? t('sidebar.allInboxes') : folderLabel;
   // The scope note names the folder as the header does outside a search.
@@ -4601,7 +4611,7 @@ function scopeListParams(params, accountId, folder) {
   if (accountId) {
     params.accountId = accountId;
     params.folder = folder;
-  } else if (folder === SNOOZED_FOLDER || folder.startsWith(INBOX_GROUP_PREFIX)) {
+  } else if (folder === SNOOZED_FOLDER || folder.startsWith(INBOX_GROUP_PREFIX) || folder.startsWith('@mailbox/')) {
     params.folder = folder;
   }
   return params;

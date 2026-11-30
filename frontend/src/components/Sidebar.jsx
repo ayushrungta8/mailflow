@@ -1,4 +1,4 @@
-import InboxGroups, { inboxGroupKind } from './InboxGroups.jsx';
+import InboxGroups, { COMBINED_MAILBOXES, inboxGroupKind } from './InboxGroups.jsx';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import AccountMark from './AccountMark.jsx';
 import { useTranslation } from 'react-i18next';
@@ -66,6 +66,11 @@ const ICONS = {
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
       <path d="M12 3L4 7v5c0 5 3.5 9.3 8 10.3C16.5 21.3 20 17 20 12V7L12 3z"/>
       <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+    </svg>
+  ),
+  archive: (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+      <rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8m-10 4h6"/>
     </svg>
   ),
   folder: (
@@ -1477,6 +1482,16 @@ export default function Sidebar() {
             onClick={() => setSelectedAccount(null, 'INBOX')}
           />
         )}
+
+        {COMBINED_MAILBOXES.map(([role, title]) => (
+          <NavItem key={role} mailboxRow icon={ICONS[role] || ICONS.folder} label={title}
+            active={isUnified && selectedFolder === '@mailbox/' + role && !showContacts}
+            collapsed={sidebarCollapsed} onClick={() => {
+              useStore.getState().setSearchQuery('');
+              setSelectedAccount(null, '@mailbox/' + role);
+              setMobileSidebarOpen(false);
+            }} />
+        ))}
 
         {/* Snoozed (#269): every account's snoozed mail in one place, soonest back first. Shown
             while something is snoozed, and while it is open, so unsnoozing the last message does
