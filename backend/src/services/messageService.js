@@ -1,4 +1,4 @@
-import { GROUP_PREFIX, groupAddressSql, readInboxGroup } from './inboxGroups.js';
+import { GROUP_PREFIX, groupAddressSql, readInboxGroup, recipientAddressSql } from './inboxGroups.js';
 import { query } from './db.js';
 import { resolveAccountScope } from './unifiedInbox.js';
 import { draftMessageSql } from '../utils/mailUtils.js';
@@ -60,7 +60,7 @@ export async function listMessages({ userId, accountId, folder = 'INBOX', limit 
     folder = 'INBOX';
   }
   const accountsResult = await query(
-    'SELECT id, include_in_unified_inbox, folder_mappings, imap_host FROM email_accounts WHERE user_id = $1 AND enabled = true',
+    'SELECT id, include_in_unified_inbox, folder_mappings, email_address, imap_host FROM email_accounts WHERE user_id = $1 AND enabled = true',
     [userId]
   );
   // The Snoozed view (#269): snoozed mail with when it comes back, soonest first, one row per
@@ -114,7 +114,9 @@ export async function listMessages({ userId, accountId, folder = 'INBOX', limit 
   }
 
   if (group) {
-    whereConditions.push(`${addressSql} = $${p++}`);
+    const expression = addressSql === 'zoho' ? recipientAddressSql(`$${p++}`) : addressSql;
+    if (addressSql === 'zoho') values.push(groupAccount.email_address.toLowerCase());
+    whereConditions.push(`${expression} = $${p++}`);
     values.push(group.address);
   }
 
