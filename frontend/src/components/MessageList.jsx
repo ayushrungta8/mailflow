@@ -1,4 +1,4 @@
-import { INBOX_GROUP_PREFIX } from './InboxGroups.jsx';
+import { INBOX_GROUP_PREFIX, COMBINED_MAILBOXES } from './InboxGroups.jsx';
 import { Fragment, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState } from 'react';
 import AccountMark from './AccountMark.jsx';
 import { useTranslation } from 'react-i18next';
@@ -235,7 +235,8 @@ function MailboxList() {
   const listOrderKey = useStore(s => JSON.stringify(listOrderFor(s.listSort, selectedAccountId, selectedFolder)));
   const listOrder = useMemo(() => JSON.parse(listOrderKey), [listOrderKey]);
   const isInboxGroup = selectedFolder.startsWith(INBOX_GROUP_PREFIX);
-  const isFilteredMailbox = isInboxGroup;
+  const combinedMailbox = isUnified && COMBINED_MAILBOXES.find(([role]) => selectedFolder === '@mailbox/' + role);
+  const isFilteredMailbox = isInboxGroup || Boolean(combinedMailbox);
   // Sent, Drafts or Archive across All Inboxes' accounts (#856, utils/roleViews.js).
   const isRoleViewList = isUnified && isRoleView(selectedFolder);
   const isAllInboxes = isUnified && !isSnoozedView && !isRoleViewList && !isFilteredMailbox;
@@ -591,7 +592,9 @@ function MailboxList() {
                 if (!loaded[accountId]) api.getFolders(accountId).then(list => setFolders(accountId, list)).catch(() => {});
               });
             }
-            const toSync = (selectedAccountId || !isRoleView(selectedFolder)
+            const toSync = (combinedMailbox
+              ? (data.mailboxSources ?? []).map(({ accountId, folder: path }) => ({ accountId, path }))
+              : selectedAccountId || !isRoleView(selectedFolder)
               ? [{ accountId: selectedAccountId, path: selectedFolder }]
               : data.roleFolders ?? []
             ).filter(({ accountId, path }) => shouldSyncFolder({
@@ -2788,6 +2791,7 @@ function MailboxList() {
   };
 
   const isDraftsFolder = (() => {
+    if (combinedMailbox?.[0] === 'drafts') return true;
     // All Drafts (#856): each draft opens in its own account's composer (handleSelect).
     if (!selectedAccountId) return isRoleViewList && selectedFolder === 'role:drafts';
     const account = accounts.find(a => a.id === selectedAccountId);
@@ -2978,6 +2982,7 @@ function MailboxList() {
     : selectedFolder;
   const label = searchQuery.trim()
     ? `Search: "${searchQuery}"`
+    : combinedMailbox ? combinedMailbox[1]
     : isInboxGroup ? selectedFolder.slice(selectedFolder.indexOf('/', INBOX_GROUP_PREFIX.length) + 1)
       : isSnoozedView ? t('sidebar.snoozed') : isRoleViewList ? t(ROLE_VIEW_LABELS[selectedFolder])
       : isUnified ? t('sidebar.allInboxes') : folderLabel;
@@ -4722,7 +4727,7 @@ function scopeListParams(params, accountId, folder) {
   if (accountId) {
     params.accountId = accountId;
     params.folder = folder;
-  } else if (folder === SNOOZED_FOLDER || isRoleView(folder) || folder.startsWith(INBOX_GROUP_PREFIX)) {
+  } else if (folder === SNOOZED_FOLDER || isRoleView(folder) || folder.startsWith('@mailbox/') || folder.startsWith(INBOX_GROUP_PREFIX)) {
     params.folder = folder;
   }
   return params;

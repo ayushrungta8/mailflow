@@ -4,6 +4,11 @@ import { api } from '../utils/api.js';
 
 export const INBOX_GROUP_PREFIX = '@inbox-group/';
 
+export const COMBINED_MAILBOXES = [
+  ['sent', 'All Sent'], ['drafts', 'All Drafts'], ['archive', 'All Archive'],
+  ['spam', 'All Spam'], ['trash', 'All Trash'],
+];
+
 function GroupIcon({ sender, item = false }) {
   return <svg aria-hidden="true" width={item ? 14 : 17} height={item ? 14 : 17} viewBox="0 0 24 24"
     fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
