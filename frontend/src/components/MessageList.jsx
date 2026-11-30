@@ -2911,6 +2911,29 @@ function MailboxList() {
     : combinedMailbox ? combinedMailbox[1]
     : isInboxGroup ? selectedFolder.slice(selectedFolder.indexOf('/', INBOX_GROUP_PREFIX.length) + 1)
       : isSnoozedView ? t('sidebar.snoozed') : isUnified ? t('sidebar.allInboxes') : folderLabel;
+  const [markingInboxRead, setMarkingInboxRead] = useState(false);
+  const canMarkInboxRead = !searchQuery.trim() && (isInboxGroup || (selectedFolder === 'INBOX' && !categorizationActive));
+  async function markInboxRead() {
+    if (markingInboxRead || !window.confirm(`Mark every unread message in “${label}” as read?`)) return;
+    setMarkingInboxRead(true);
+    try {
+      const { updated } = await api.post('/mail/mark-inbox-view-read', { accountId: selectedAccountId, folder: selectedFolder });
+      addNotification({ type: 'success', title: updated ? `Marked ${updated} as read` : 'No unread messages in this view' });
+    } catch (error) {
+      addNotification({ type: 'error', title: error.message || 'Could not mark messages as read' });
+    } finally {
+      setMarkingInboxRead(false);
+      window.dispatchEvent(new Event('mailflow:refresh'));
+      api.getUnreadCounts().then(counts => useStore.getState().setUnreadCounts(counts)).catch(() => {});
+    }
+  }
+  const markReadLabel = markingInboxRead ? 'Marking as read…' : 'Mark all as read';
+  const markReadButton = canMarkInboxRead && <button type="button" disabled={markingInboxRead}
+    onClick={markInboxRead} style={{ height: TOOLBAR_CONTROL_HEIGHT, background: 'var(--bg-tertiary)',
+      color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 6,
+      padding: '0 8px', fontSize: 11, whiteSpace: 'nowrap', cursor: markingInboxRead ? 'wait' : 'pointer' }}>
+    {markReadLabel}
+  </button>;
   // The scope note names the folder as the header does outside a search.
   const searchScopeLabel = isSnoozedView ? t('sidebar.snoozed') : folderLabel;
   // From Trash the note offers no widening: the server's all-folder search skips Trash.
@@ -3073,6 +3096,7 @@ function MailboxList() {
                 </div>}
                 {[
                   [unreadOnly ? 'Show all messages' : 'Show unread only', () => setUnreadOnly(!unreadOnly), false],
+                  ...(canMarkInboxRead ? [[markReadLabel, markInboxRead, markingInboxRead]] : []),
                   [syncing ? 'Syncing…' : 'Sync mail', handleSync, syncing],
                   [t('contacts.title'), () => setShowContacts(!showContacts), false],
                   [t('messageList.selectMessages'), () => setSelectionModeActive(true), false],
@@ -3254,6 +3278,7 @@ function MailboxList() {
                 >
                   {t('messageList.unread')}
                 </button>
+                {markReadButton}
                 {/* Page size */}
                 <select
                   value={pageSize}
@@ -3316,6 +3341,7 @@ function MailboxList() {
             >
               {t('messageList.unread')}
             </button>
+            {markReadButton}
             {/* Two per line rather than one control alone on a third (useHeaderControlsFit) */}
             {/* The break is a line of its own, so it carries the 4px between the two lines (rowGap is 0 then) */}
             {headerFit.secondRowBreak && <span data-row-break="" aria-hidden="true" style={{ flexBasis: '100%', height: 4 }} />}

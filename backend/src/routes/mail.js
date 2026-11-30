@@ -1,4 +1,4 @@
-import { listInboxGroups } from '../services/inboxGroups.js';
+import { listInboxGroups, readInboxGroup, unreadInboxViewIds } from '../services/inboxGroups.js';
 import { notifyMessageRowsDeleted } from '../services/messageRowsDeleted.js';
 import { STATUS_STALE_MS } from '../services/folderStatus.js';
 import { Router } from 'express';
@@ -1465,91 +1465,118 @@ router.post('/messages/bulk-read', async (req, res) => {
   }
 
   try {
-    const owned = await findOwnedMessages(req.session.userId, ids, { columns: 'm.id, m.uid, m.folder, m.is_read, m.account_id, m.message_id' });
-    if (!owned.length) return res.json({ ok: true, updated: [] });
-
-    // Skip messages whose state already matches — avoid spurious DB writes and IMAP round-trips.
-    const toUpdate = owned.filter(m => !!m.is_read !== !!read);
-    if (!toUpdate.length) return res.json({ ok: true, updated: [] });
-
-    await query(
-      'UPDATE messages SET is_read = $1, read_changed_at = NOW() WHERE id = ANY($2::uuid[])',
-      [read, toUpdate.map(m => m.id)]
-    );
-
-    // Adjust cached unread counts per account+folder.
-    const folderDeltas = {};
-    for (const msg of toUpdate) {
-      const key = `${msg.account_id}:${msg.folder}`;
-      if (!folderDeltas[key]) folderDeltas[key] = { accountId: msg.account_id, folder: msg.folder, delta: 0 };
-      folderDeltas[key].delta += read ? -1 : 1;
-    }
-    for (const { accountId, folder, delta } of Object.values(folderDeltas)) {
-      adjustFolderCounts(accountId, folder, 0, delta);
-    }
-
-    // GTD: fan the read change out to sibling label rows of every updated message that
-    // belongs to a gtd_enabled account, adjusting each sibling folder's unread count.
-    // Gating on gtd_enabled keeps a non-GTD account byte-identical to pre-GTD (no extra
-    // fan-out query); the fan-out itself is also self-limiting for messages without
-    // siblings. Gmail propagates Seen; other servers also push eligible flipped copies.
-    // gtdUpdatedIds is scoped to toUpdate (rows whose read-state actually changed), so a
-    // message already at the target state never triggers sibling fan-out here — unlike the
-    // single-message handler above, which fans out unconditionally regardless of whether the
-    // acted message's own state changed. That asymmetry is acceptable: nothing else in this
-    // path can push a sibling out of sync with its head, and the label-folder tick already
-    // self-heals any divergence on the next read.
-    const acctIds = [...new Set(toUpdate.map(m => m.account_id))];
-    const gtdAccts = new Set();
-    await Promise.all(acctIds.map(async (aid) => {
-      if (await accountMaintainsLabelSiblings(aid)) gtdAccts.add(aid);
-    }));
-    const gtdUpdatedIds = toUpdate.filter(m => gtdAccts.has(m.account_id)).map(m => m.id);
-    const siblings = gtdUpdatedIds.length ? await fanOutBulkReadToSiblings(gtdUpdatedIds, read) || [] : [];
-    // Reflect the bulk read/unread change on the user's other sessions in place (no full refetch).
-    imapManager.broadcast({ type: 'message_flags', changes: toUpdate.map(m => ({ id: m.id, is_read: read })) }, req.session.userId);
-
-    // IMAP flag updates — group by account to fetch each account row once.
-    const byAccount = {};
-    for (const msg of toUpdate) {
-      (byAccount[msg.account_id] = byAccount[msg.account_id] || []).push(msg);
-    }
-    for (const [accountId, msgs] of Object.entries(byAccount)) {
-      const accountResult = await query('SELECT * FROM email_accounts WHERE id = $1', [accountId]);
-      const account = accountResult.rows[0];
-      const results = await runInBatches(
-        msgs, 3,
-        msg => imapManager.setFlag(account, msg.uid, msg.folder, '\\Seen', read)
-      );
-      results.forEach((r, i) => {
-        if (r.status === 'rejected') {
-          console.error(`bulk-read IMAP ${msgs[i].id}:`, extractImapError(r.reason));
-          // Durable retry so a later flag-sync pull can't revert this message to unread.
-          imapManager._enqueueFlagPush(accountId, msgs[i].id, '\\Seen', read);
-        } else {
-          imapManager._resolveFlagPush(accountId, msgs[i].id, '\\Seen'); // confirmed
-        }
-      });
-      if (siblings.length && gtdAccts.has(accountId) && account && !imapManager.isLabelStore(account)) {
-        (async () => {
-          const targets = [];
-          for (const mid of new Set(msgs.map(m => m.message_id))) {
-            targets.push(...await readCopyTargets(accountId, mid, msgs));
-          }
-          const acted = new Set(msgs.map(m => m.id));
-          const flipped = new Set(siblings.filter(r => r.account_id === accountId).map(r => r.id));
-          await pushSeen(imapManager, account, accountId, targets.filter(r => !acted.has(r.id) && flipped.has(r.id)), read);
-        })().catch(err => console.warn('Bulk read-copy push failed:', err.message));
-      }
-    }
-
-    // Refresh GTD section data for any updated thread that carries a GTD label.
-    notifyMailMutation(toUpdate, req.session.userId);
-
-    res.json({ ok: true, updated: toUpdate.map(m => m.id) });
+    res.json({ ok: true, updated: await bulkReadMessages(req.session.userId, ids, read) });
   } catch (err) {
     console.error('bulk-read error:', err);
     res.status(500).json({ error: 'Failed to update messages' });
+  }
+});
+
+async function bulkReadMessages(userId, ids, read) {
+  const owned = await findOwnedMessages(userId, ids, { columns: 'm.id, m.uid, m.folder, m.is_read, m.account_id, m.message_id' });
+  if (!owned.length) return [];
+
+  // Skip messages whose state already matches — avoid spurious DB writes and IMAP round-trips.
+  const toUpdate = owned.filter(m => !!m.is_read !== !!read);
+  if (!toUpdate.length) return [];
+
+  await query(
+    'UPDATE messages SET is_read = $1, read_changed_at = NOW() WHERE id = ANY($2::uuid[])',
+    [read, toUpdate.map(m => m.id)]
+  );
+
+  // Adjust cached unread counts per account+folder.
+  const folderDeltas = {};
+  for (const msg of toUpdate) {
+    const key = `${msg.account_id}:${msg.folder}`;
+    if (!folderDeltas[key]) folderDeltas[key] = { accountId: msg.account_id, folder: msg.folder, delta: 0 };
+    folderDeltas[key].delta += read ? -1 : 1;
+  }
+  for (const { accountId, folder, delta } of Object.values(folderDeltas)) {
+    adjustFolderCounts(accountId, folder, 0, delta);
+  }
+
+  // GTD: fan the read change out to sibling label rows of every updated message that
+  // belongs to a gtd_enabled account, adjusting each sibling folder's unread count.
+  // Gating on gtd_enabled keeps a non-GTD account byte-identical to pre-GTD (no extra
+  // fan-out query); the fan-out itself is also self-limiting for messages without
+  // siblings. Gmail propagates Seen; other servers also push eligible flipped copies.
+  // gtdUpdatedIds is scoped to toUpdate (rows whose read-state actually changed), so a
+  // message already at the target state never triggers sibling fan-out here — unlike the
+  // single-message handler above, which fans out unconditionally regardless of whether the
+  // acted message's own state changed. That asymmetry is acceptable: nothing else in this
+  // path can push a sibling out of sync with its head, and the label-folder tick already
+  // self-heals any divergence on the next read.
+  const acctIds = [...new Set(toUpdate.map(m => m.account_id))];
+  const gtdAccts = new Set();
+  await Promise.all(acctIds.map(async (aid) => {
+    if (await accountMaintainsLabelSiblings(aid)) gtdAccts.add(aid);
+  }));
+  const gtdUpdatedIds = toUpdate.filter(m => gtdAccts.has(m.account_id)).map(m => m.id);
+  const siblings = gtdUpdatedIds.length ? await fanOutBulkReadToSiblings(gtdUpdatedIds, read) || [] : [];
+  // Reflect the bulk read/unread change on the user's other sessions in place (no full refetch).
+  imapManager.broadcast({ type: 'message_flags', changes: toUpdate.map(m => ({ id: m.id, is_read: read })) }, userId);
+
+  // IMAP flag updates — group by account to fetch each account row once.
+  const byAccount = {};
+  for (const msg of toUpdate) {
+    (byAccount[msg.account_id] = byAccount[msg.account_id] || []).push(msg);
+  }
+  for (const [accountId, msgs] of Object.entries(byAccount)) {
+    const accountResult = await query('SELECT * FROM email_accounts WHERE id = $1', [accountId]);
+    const account = accountResult.rows[0];
+    const results = await runInBatches(
+      msgs, 3,
+      msg => imapManager.setFlag(account, msg.uid, msg.folder, '\\Seen', read)
+    );
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') {
+        console.error(`bulk-read IMAP ${msgs[i].id}:`, extractImapError(r.reason));
+        // Durable retry so a later flag-sync pull can't revert this message to unread.
+        imapManager._enqueueFlagPush(accountId, msgs[i].id, '\\Seen', read);
+      } else {
+        imapManager._resolveFlagPush(accountId, msgs[i].id, '\\Seen'); // confirmed
+      }
+    });
+    if (siblings.length && gtdAccts.has(accountId) && account && !imapManager.isLabelStore(account)) {
+      (async () => {
+        const targets = [];
+        for (const mid of new Set(msgs.map(m => m.message_id))) {
+          targets.push(...await readCopyTargets(accountId, mid, msgs));
+        }
+        const acted = new Set(msgs.map(m => m.id));
+        const flipped = new Set(siblings.filter(r => r.account_id === accountId).map(r => r.id));
+        await pushSeen(imapManager, account, accountId, targets.filter(r => !acted.has(r.id) && flipped.has(r.id)), read);
+      })().catch(err => console.warn('Bulk read-copy push failed:', err.message));
+    }
+  }
+
+  // Refresh GTD section data for any updated thread that carries a GTD label.
+  notifyMailMutation(toUpdate, userId);
+  return toUpdate.map(message => message.id);
+}
+
+router.post('/mark-inbox-view-read', async (req, res) => {
+  const { accountId = null, folder = 'INBOX' } = req.body ?? {};
+  if (!isValidFolderName(folder) || (accountId !== null && (typeof accountId !== 'string' || !UUID_RE.test(accountId)))) {
+    return res.status(400).json({ error: 'Invalid inbox view' });
+  }
+  const group = readInboxGroup(folder);
+  if ((!group && folder !== 'INBOX') || (group && accountId !== null)) {
+    return res.status(400).json({ error: 'Invalid inbox view' });
+  }
+  const userId = req.session.userId;
+  const rows = await unreadInboxViewIds(userId, accountId, group, NOT_PLACEHOLDER_SQL);
+  let updated = 0;
+  try {
+    for (let start = 0; start < rows.length; start += 500) {
+      const ids = rows.slice(start, start + 500).map(row => row.id);
+      updated += (await bulkReadMessages(userId, ids, true)).length;
+    }
+    res.json({ updated });
+  } catch (error) {
+    console.error('Mark inbox view read failed:', error.message);
+    res.status(500).json({ error: 'Could not finish marking the inbox view as read.' });
   }
 });
 
