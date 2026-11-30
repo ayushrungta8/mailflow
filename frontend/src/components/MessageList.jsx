@@ -1546,6 +1546,7 @@ function MailboxList() {
       inReplyTo: message.message_id,
       references: referencesChain,
       accountId: message.account_id,
+      replyMessageId: message.id,
       aliasId: replyAliasId,
       isReply: true,
       isReplyAll: replyAll,
