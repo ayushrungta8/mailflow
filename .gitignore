@@ -32,3 +32,6 @@ Thumbs.db
 
 .superpowers/
 output/
+
+# Private Zoho OAuth configuration
+connection.json

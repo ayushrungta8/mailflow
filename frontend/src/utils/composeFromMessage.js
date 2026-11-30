@@ -147,6 +147,7 @@ export async function openReplyFromMessage(message, { accounts, folders, openCom
     inReplyTo: message.message_id,
     references: referencesChain,
     accountId: message.account_id,
+    replyMessageId: message.id,
     aliasId: replyAliasId,
     isReply: true,
     isReplyAll: replyAll,
