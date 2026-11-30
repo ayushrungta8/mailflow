@@ -60,3 +60,25 @@ export async function listInboxGroups(userId, notPlaceholderSql) {
   }));
   return groups.filter(Boolean);
 }
+
+export async function unreadInboxViewIds(userId, accountId, group, notPlaceholderSql) {
+  const requestedAccount = group?.accountId ?? accountId;
+  const values = [userId, requestedAccount];
+  let groupFilter = '';
+  if (group) {
+    const account = (await query('SELECT email_address, imap_host, enabled FROM email_accounts WHERE user_id = $1 AND id = $2', [userId, requestedAccount])).rows[0];
+    const addressSql = account?.enabled && groupAddressSql(account);
+    if (!addressSql) return [];
+    const expression = addressSql === 'zoho' ? recipientAddressSql('$4') : addressSql;
+    values.push(group.address);
+    if (addressSql === 'zoho') values.push(account.email_address.toLowerCase());
+    groupFilter = `AND ${expression} = $3`;
+  }
+  const { rows } = await query(`
+    SELECT m.id FROM messages m JOIN email_accounts a ON a.id = m.account_id
+    WHERE a.user_id = $1 AND a.enabled AND m.folder = 'INBOX'
+      AND ($2::uuid IS NULL AND a.include_in_unified_inbox IS DISTINCT FROM false OR a.id = $2)
+      AND NOT m.is_read AND NOT m.is_deleted AND ${notPlaceholderSql} ${groupFilter}
+  `, values);
+  return rows;
+}
