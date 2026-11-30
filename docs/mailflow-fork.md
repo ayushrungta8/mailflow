@@ -47,39 +47,44 @@ services:
 
 The private file must be readable by the backend container and supply `client_id`, `client_secret`, `refresh_token` and, if Zoho does not report it on the account, `org_id`. Keep this file, the private Compose file and their environment values outside the checkout and build context. Use the base Compose file and explicit private file together when deploying from source. For a build alone, use `docker compose -f docker-compose.yml build` with upstream's required environment set for Compose interpolation.
 
-## Publish the fork
+## Remotes
 
-The checkout has a fetch remote named `upstream`. Its push URL is disabled locally. Once the GitHub fork exists, verify the local GitHub login and the fork's parent, then add the fork as `origin`.
+`origin` is the [Ayush Rungta fork](https://github.com/ayushrungta8/mailflow). Our branch is `mailflow-custom`. `upstream` is the original project, with pushes disabled locally. On a fresh clone of the fork, add the upstream remote.
 
 ```sh
-test "$(gh api user --jq .login)" = ayushrungta8 &&
-  test "$(gh api repos/ayushrungta8/mailflow --jq .parent.full_name)" = maathimself/mailflow &&
-  git remote add origin https://github.com/ayushrungta8/mailflow.git &&
-  git config remote.pushDefault origin &&
-  git push --set-upstream origin mailflow-custom
+git remote add upstream https://github.com/maathimself/mailflow.git
+git remote set-url --push upstream DISABLED
+git config remote.pushDefault origin
 ```
 
-Run those commands only when ready to publish. Check `git remote -v` first. On a fresh clone of the fork, run `git remote add upstream https://github.com/maathimself/mailflow.git` and `git remote set-url --push upstream DISABLED`.
+## Weekly rebase onto upstream main
 
-## Weekly upstream integration
-
-1. Fetch both remotes and review upstream release notes for migrations and behavior changes.
+1. Start with a clean working tree. Fetch both remotes, catch up to the published custom branch, and record its current tip for the push lease.
 
    ```sh
-   git fetch --prune --tags upstream
-   git fetch --prune origin
-   git tag --list 'v*' --sort=-version:refname
+   git fetch --prune upstream &&
+     git fetch --prune origin &&
+     git switch mailflow-custom &&
+     git merge --ff-only origin/mailflow-custom &&
+     published_tip=$(git rev-parse origin/mailflow-custom) &&
+     before_rebase=$(git rev-parse HEAD) &&
+     old_base=$(git merge-base "$before_rebase" upstream/main) &&
+     git rebase upstream/main
    ```
 
-2. Choose a reviewed release tag. Check its commit against the upstream tag advertised by `git ls-remote --tags upstream`, then merge in a review branch created from the current fork branch. Check the candidate base is in upstream history. Resolve conflicts against the intent of each customization.
+   Resolve conflicts and run `git rebase --continue`, or use `git rebase --abort` to return to the previous state.
+
+2. Check the replayed changes and run the verification above.
 
    ```sh
-   release=vX.Y.Z  # replace with the reviewed release
-   git merge-base --is-ancestor "$release^{commit}" upstream/main &&
-     git switch -c "sync/$release" origin/mailflow-custom &&
-     git merge --no-ff "$release^{commit}"
+   git range-diff "$old_base..$before_rebase" upstream/main..HEAD
+   git diff --check upstream/main..HEAD
    ```
 
-3. Run the build and tests above, review the custom diff against the selected release, and check for private data before pushing the review branch. Open a PR against the fork's `mailflow-custom` branch. Merge it with history preserved after review and passing checks. Keep production rollout a separate decision after staging verification.
+3. After checks pass, push the rebased branch to the fork. Use the same shell so the explicit lease checks the exact remote tip you started from. If Git rejects the lease, fetch and inspect the new remote commits before trying again.
 
-For automation, start with a weekly job that fetches upstream and reports new release candidates. Once the manual sync works on the fork, extend the job to build and test a candidate branch and open a review PR. Give publishing credentials access only to the fork. Keep the job free of production credentials and leave merges and deployments manual.
+   ```sh
+   git push --force-with-lease="refs/heads/mailflow-custom:${published_tip:?record the published tip first}" origin HEAD:refs/heads/mailflow-custom
+   ```
+
+The initial published branch preserves the verified v4.5.1 reconstruction. The first weekly rebase moves it to the then-current upstream main.
