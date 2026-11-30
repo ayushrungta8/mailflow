@@ -298,6 +298,56 @@ export default function ComposeModal() {
   const [fromValue, setFromValue] = useState(initialFromValue);
   const unsupportedSenderRef = useRef(Boolean(composeData?.unsupportedFrom));
   const chooseFrom = value => { unsupportedSenderRef.current = false; setFromValue(value); };
+  const sourceAccount = accounts.find(account => account.id === composeData?.accountId);
+  const aliasRoute = isReply && composeData?.replyMessageId && sourceAccount?.zoho_reply_enabled
+    ? `/accounts/${sourceAccount.id}/zoho-reply/${composeData.replyMessageId}` : null;
+  const [replyAliases, setReplyAliases] = useState([]);
+  const [activatingAlias, setActivatingAlias] = useState(null);
+  const [aliasError, setAliasError] = useState(null);
+  useEffect(() => {
+    let current = true;
+    setReplyAliases([]);
+    if (aliasRoute) api.get(aliasRoute).then(result => {
+      if (current) setReplyAliases(result.candidates);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [aliasRoute]);
+
+  async function activateReplyAlias(address) {
+    setActivatingAlias(address);
+    setAliasError(null);
+    try {
+      const { alias } = await api.post(aliasRoute, { address });
+      const store = useStore.getState();
+      if (store.user?.id !== composeOwner) return;
+      const account = store.accounts.find(item => item.id === sourceAccount.id);
+      if (account && !(account.aliases || []).some(item => item.id === alias.id)) {
+        store.updateAccount(account.id, { aliases: [...(account.aliases || []), alias] });
+      }
+      if (store.composeSession === composeSession) chooseFrom(`alias:${alias.id}:${sourceAccount.id}`);
+    } catch (error) {
+      setAliasError(error.message || 'Could not activate this address.');
+    } finally {
+      setActivatingAlias(null);
+    }
+  }
+
+  const aliasesToActivate = replyAliases.filter(address =>
+    !sourceAccount?.aliases?.some(alias => alias.email.toLowerCase() === address));
+  const replyAliasActions = aliasRoute && (aliasesToActivate.length > 0 || aliasError) && (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '6px 12px 8px 52px' }}>
+      {aliasesToActivate.map(address => (
+        <button key={address} type="button" disabled={Boolean(activatingAlias)}
+          onClick={() => activateReplyAlias(address)}
+          style={{ padding: '5px 8px', border: '1px solid var(--border-subtle)', borderRadius: 6,
+            color: 'var(--text-primary)', background: 'var(--bg-tertiary)', overflowWrap: 'anywhere' }}>
+          {activatingAlias === address ? 'Activating…' : `Activate and reply from ${address}`}
+        </button>
+      ))}
+      {aliasError && <div role="alert">{aliasError}</div>}
+    </div>
+  );
+
 
   // The From account's automatic Cc and Bcc (#491). The chips and their dirty baselines are both
   // seeded from this, so an untouched composer is not an edit: no autosave, no close prompt. A
@@ -2605,6 +2655,8 @@ export default function ComposeModal() {
             </select>
           </div>
 
+          {replyAliasActions}
+
           {/* To */}
           <div style={fieldStyle}>
             <span style={labelStyle}>{t('compose.to')}</span>
@@ -3258,6 +3310,8 @@ export default function ComposeModal() {
             })}
           </select>
         </div>
+
+        {replyAliasActions}
 
         {/* To */}
         <div style={{ display: 'flex', alignItems: 'flex-start', borderBottom: '1px solid var(--border-subtle)', padding: '0 12px' }}>

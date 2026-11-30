@@ -1,3 +1,4 @@
+import { canActivateZohoReply, zohoReply } from '../services/zohoReply.js';
 import { publicFolderCounts } from '../services/folderStatus.js';
 import { Router } from 'express';
 import { query } from '../services/db.js';
@@ -110,6 +111,7 @@ function safeAccount(row) {
   const obj = Object.fromEntries(SAFE_FIELDS.map(k => [k, row[k]]));
   // Sanitize on read so legacy values stored before the write-time sanitizer are safe
   if (obj.signature) obj.signature = sanitizeSignature(obj.signature);
+  if (canActivateZohoReply(row.email_address)) obj.zoho_reply_enabled = true;
   return obj;
 }
 
@@ -143,6 +145,7 @@ router.get('/', async (req, res) => {
     const patches = await pluginRegistry.collectHook('enrichAccount', { account: a });
     return {
       ...a,
+      ...(canActivateZohoReply(a.email_address) ? { zoho_reply_enabled: true } : {}),
       ...Object.assign({}, ...patches),
       signature: a.signature ? sanitizeSignature(a.signature) : a.signature,
       aliases: (aliasMap[a.id] || []).map(alias => ({
@@ -474,6 +477,8 @@ router.post('/:id/reconnect', async (req, res) => {
 });
 
 // ── Alias CRUD ─────────────────────────────────────────────────────────────
+
+router.route('/:id/zoho-reply/:messageId').get(zohoReply).post(zohoReply);
 
 router.get('/:id/aliases', async (req, res) => {
   const { id } = req.params;
