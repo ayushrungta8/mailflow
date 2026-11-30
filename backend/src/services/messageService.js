@@ -1,3 +1,4 @@
+import { GROUP_PREFIX, groupAddressSql, readInboxGroup } from './inboxGroups.js';
 import { query } from './db.js';
 import { resolveAccountScope } from './unifiedInbox.js';
 import { draftMessageSql } from '../utils/mailUtils.js';
@@ -51,8 +52,15 @@ function listOrderSql({ sort, dir, starredFirst, threaded }) {
 }
 
 export async function listMessages({ userId, accountId, folder = 'INBOX', limit = 50, offset = 0, unreadOnly, threaded, category, sort, dir, starredFirst }) {
+  const grouped = folder.startsWith(GROUP_PREFIX);
+  const group = readInboxGroup(folder);
+  if (grouped && !group) return { messages: [], total: 0 };
+  if (group) {
+    accountId = group.accountId;
+    folder = 'INBOX';
+  }
   const accountsResult = await query(
-    'SELECT id, include_in_unified_inbox, folder_mappings FROM email_accounts WHERE user_id = $1 AND enabled = true',
+    'SELECT id, include_in_unified_inbox, folder_mappings, imap_host FROM email_accounts WHERE user_id = $1 AND enabled = true',
     [userId]
   );
   // The Snoozed view (#269): snoozed mail with when it comes back, soonest first, one row per
@@ -61,6 +69,9 @@ export async function listMessages({ userId, accountId, folder = 'INBOX', limit 
   const isSnoozedView = folder === SNOOZED_FOLDER;
   const scope = resolveAccountScope(accountsResult.rows, accountId);
   const resolvedAccountId = scope.resolvedAccountId;
+  const groupAccount = group && accountsResult.rows.find(account => account.id === group.accountId);
+  const addressSql = groupAccount && groupAddressSql(groupAccount);
+  if (group && (!addressSql || resolvedAccountId !== group.accountId)) return { messages: [], total: 0 };
   const scopedAccountIds = isSnoozedView && resolvedAccountId === null
     ? accountsResult.rows.map(r => r.id)
     : scope.accountIds;
@@ -102,6 +113,11 @@ export async function listMessages({ userId, accountId, folder = 'INBOX', limit 
       : `m.folder = 'INBOX'`);
   }
 
+  if (group) {
+    whereConditions.push(`${addressSql} = $${p++}`);
+    values.push(group.address);
+  }
+
   const isUnreadOnly = unreadOnly === 'true' || unreadOnly === true;
   if (isUnreadOnly) whereConditions.push('m.is_read = false');
 
@@ -136,7 +152,7 @@ export async function listMessages({ userId, accountId, folder = 'INBOX', limit 
 
   let total = 0;
   try {
-    if (safeCategory && !isSnoozedView) {
+    if (group || (safeCategory && !isSnoozedView)) {
       // A category tab lists only that category's mail; the folder's counts are of all its mail,
       // so the list offered pages, or a "Load more", with nothing on them (#611). Counted by
       // row, as the threaded list is.
@@ -182,7 +198,7 @@ export async function listMessages({ userId, accountId, folder = 'INBOX', limit 
     total = 0;
   }
 
-  if (!isSnoozedView && (threaded === 'true' || threaded === true)) {
+  if (!group && !isSnoozedView && (threaded === 'true' || threaded === true)) {
     const filterValues = [...values];
     const threadAccountParam = isSpecificAccount ? [resolvedAccountId] : scopedAccountIds;
 
