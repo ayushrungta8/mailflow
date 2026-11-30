@@ -379,6 +379,9 @@ export function useWebSocket() {
             if (typeof c.is_starred === 'boolean') patch.is_starred = c.is_starred;
             if (Object.keys(patch).length) updateMessage(c.id, patch);
           }
+          if (changes.some(change => typeof change?.is_read === 'boolean')) {
+            window.dispatchEvent(new Event('mailflow:inbox-groups-refresh'));
+          }
           clearTimeout(flagCountRefreshTimer);
           flagCountRefreshTimer = setTimeout(() => {
             api.getUnreadCounts().then(_applyServerCounts).catch(() => {});

@@ -1472,18 +1472,20 @@ router.post('/messages/bulk-read', async (req, res) => {
   }
 });
 
-async function bulkReadMessages(userId, ids, read) {
+async function bulkReadMessages(userId, ids, read, { background = false } = {}) {
   const owned = await findOwnedMessages(userId, ids, { columns: 'm.id, m.uid, m.folder, m.is_read, m.account_id, m.message_id' });
   if (!owned.length) return [];
 
   // Skip messages whose state already matches — avoid spurious DB writes and IMAP round-trips.
-  const toUpdate = owned.filter(m => !!m.is_read !== !!read);
-  if (!toUpdate.length) return [];
-
-  await query(
-    'UPDATE messages SET is_read = $1, read_changed_at = NOW() WHERE id = ANY($2::uuid[])',
-    [read, toUpdate.map(m => m.id)]
+  const candidates = owned.filter(m => !!m.is_read !== !!read);
+  if (!candidates.length) return [];
+  const { rows } = await query(
+    'UPDATE messages SET is_read = $1, read_changed_at = NOW() WHERE id = ANY($2::uuid[]) AND is_read IS DISTINCT FROM $1 RETURNING id',
+    [read, candidates.map(m => m.id)]
   );
+  const changedIds = new Set(rows.map(row => row.id));
+  const toUpdate = candidates.filter(message => changedIds.has(message.id));
+  if (!toUpdate.length) return [];
 
   // Adjust cached unread counts per account+folder.
   const folderDeltas = {};
@@ -1492,9 +1494,8 @@ async function bulkReadMessages(userId, ids, read) {
     if (!folderDeltas[key]) folderDeltas[key] = { accountId: msg.account_id, folder: msg.folder, delta: 0 };
     folderDeltas[key].delta += read ? -1 : 1;
   }
-  for (const { accountId, folder, delta } of Object.values(folderDeltas)) {
-    adjustFolderCounts(accountId, folder, 0, delta);
-  }
+  await Promise.all(Object.values(folderDeltas).map(({ accountId, folder, delta }) =>
+    adjustFolderCounts(accountId, folder, 0, delta)));
 
   // GTD: fan the read change out to sibling label rows of every updated message that
   // belongs to a gtd_enabled account, adjusting each sibling folder's unread count.
@@ -1517,38 +1518,58 @@ async function bulkReadMessages(userId, ids, read) {
   // Reflect the bulk read/unread change on the user's other sessions in place (no full refetch).
   imapManager.broadcast({ type: 'message_flags', changes: toUpdate.map(m => ({ id: m.id, is_read: read })) }, userId);
 
-  // IMAP flag updates — group by account to fetch each account row once.
-  const byAccount = {};
-  for (const msg of toUpdate) {
-    (byAccount[msg.account_id] = byAccount[msg.account_id] || []).push(msg);
-  }
-  for (const [accountId, msgs] of Object.entries(byAccount)) {
-    const accountResult = await query('SELECT * FROM email_accounts WHERE id = $1', [accountId]);
-    const account = accountResult.rows[0];
-    const results = await runInBatches(
-      msgs, 3,
-      msg => imapManager.setFlag(account, msg.uid, msg.folder, '\\Seen', read)
-    );
-    results.forEach((r, i) => {
-      if (r.status === 'rejected') {
-        console.error(`bulk-read IMAP ${msgs[i].id}:`, extractImapError(r.reason));
-        // Durable retry so a later flag-sync pull can't revert this message to unread.
-        imapManager._enqueueFlagPush(accountId, msgs[i].id, '\\Seen', read);
-      } else {
-        imapManager._resolveFlagPush(accountId, msgs[i].id, '\\Seen'); // confirmed
-      }
-    });
-    if (siblings.length && gtdAccts.has(accountId) && account && !imapManager.isLabelStore(account)) {
-      (async () => {
-        const targets = [];
-        for (const mid of new Set(msgs.map(m => m.message_id))) {
-          targets.push(...await readCopyTargets(accountId, mid, msgs));
-        }
-        const acted = new Set(msgs.map(m => m.id));
-        const flipped = new Set(siblings.filter(r => r.account_id === accountId).map(r => r.id));
-        await pushSeen(imapManager, account, accountId, targets.filter(r => !acted.has(r.id) && flipped.has(r.id)), read);
-      })().catch(err => console.warn('Bulk read-copy push failed:', err.message));
+  const sync = async () => {
+    // IMAP flag updates — group by account to fetch each account row once.
+    const byAccount = {};
+    for (const msg of toUpdate) {
+      (byAccount[msg.account_id] = byAccount[msg.account_id] || []).push(msg);
     }
+    for (const [accountId, msgs] of Object.entries(byAccount)) {
+      const accountResult = await query('SELECT * FROM email_accounts WHERE id = $1', [accountId]);
+      const account = accountResult.rows[0];
+      if (background) {
+        // Inbox-view selection is one real Inbox per account. Pass exact UIDs so other
+        // address groups, and messages delivered while this runs, stay untouched.
+        try {
+          await imapManager.setFlag(account, msgs.map(message => message.uid).join(','), msgs[0].folder, '\\Seen', read);
+          for (const message of msgs) imapManager._resolveFlagPush(accountId, message.id, '\\Seen');
+        } catch (error) {
+          console.error('Inbox view flag sync failed:', extractImapError(error));
+          for (const message of msgs) imapManager._enqueueFlagPush(accountId, message.id, '\\Seen', read);
+        }
+      } else {
+        const results = await runInBatches(
+          msgs, 3,
+          msg => imapManager.setFlag(account, msg.uid, msg.folder, '\\Seen', read)
+        );
+        results.forEach((result, index) => {
+          const id = msgs[index].id;
+          if (result.status === 'rejected') {
+            console.error(`bulk-read IMAP ${id}:`, extractImapError(result.reason));
+            imapManager._enqueueFlagPush(accountId, id, '\\Seen', read);
+          } else {
+            imapManager._resolveFlagPush(accountId, id, '\\Seen');
+          }
+        });
+      }
+      if (siblings.length && gtdAccts.has(accountId) && account && !imapManager.isLabelStore(account)) {
+        (async () => {
+          const targets = [];
+          for (const mid of new Set(msgs.map(m => m.message_id))) {
+            targets.push(...await readCopyTargets(accountId, mid, msgs));
+          }
+          const acted = new Set(msgs.map(m => m.id));
+          const flipped = new Set(siblings.filter(r => r.account_id === accountId).map(r => r.id));
+          await pushSeen(imapManager, account, accountId, targets.filter(r => !acted.has(r.id) && flipped.has(r.id)), read);
+        })().catch(err => console.warn('Bulk read-copy push failed:', err.message));
+      }
+    }
+
+  };
+  if (background) {
+    sync().catch(error => console.error('Inbox view background sync failed:', error.message));
+  } else {
+    await sync();
   }
 
   // Refresh GTD section data for any updated thread that carries a GTD label.
@@ -1567,13 +1588,13 @@ router.post('/mark-inbox-view-read', async (req, res) => {
   }
   const userId = req.session.userId;
   const rows = await unreadInboxViewIds(userId, accountId, group, NOT_PLACEHOLDER_SQL);
-  let updated = 0;
+  const updatedIds = [];
   try {
     for (let start = 0; start < rows.length; start += 500) {
       const ids = rows.slice(start, start + 500).map(row => row.id);
-      updated += (await bulkReadMessages(userId, ids, true)).length;
+      updatedIds.push(...await bulkReadMessages(userId, ids, true, { background: true }));
     }
-    res.json({ updated });
+    res.json({ updated: updatedIds.length, updatedIds });
   } catch (error) {
     console.error('Mark inbox view read failed:', error.message);
     res.status(500).json({ error: 'Could not finish marking the inbox view as read.' });

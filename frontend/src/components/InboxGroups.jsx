@@ -56,9 +56,13 @@ function GroupLists({ userId, renderFolders }) {
     let active = true;
     let timer;
     let sequence = 0;
-    const refresh = () => {
+    let pendingDelay;
+    const refresh = (delay = 250) => {
+      if (pendingDelay === 0 && delay > 0) return;
       clearTimeout(timer);
+      pendingDelay = delay;
       timer = setTimeout(async () => {
+        pendingDelay = undefined;
         const current = ++sequence;
         try {
           const data = await api.get('/mail/inbox-groups');
@@ -69,17 +73,20 @@ function GroupLists({ userId, renderFolders }) {
         } catch {
           if (active && current === sequence) setError(true);
         }
-      }, 250);
+      }, delay);
     };
     const onRefresh = () => refresh();
+    const onRead = () => refresh(0);
     refresh();
     window.addEventListener('mailflow:refresh', onRefresh);
+    window.addEventListener('mailflow:inbox-groups-refresh', onRead);
     const interval = setInterval(onRefresh, 15000);
     return () => {
       active = false;
       clearTimeout(timer);
       clearInterval(interval);
       window.removeEventListener('mailflow:refresh', onRefresh);
+      window.removeEventListener('mailflow:inbox-groups-refresh', onRead);
     };
   }, [unreadTotal]);
 

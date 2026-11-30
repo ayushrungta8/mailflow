@@ -2917,7 +2917,14 @@ function MailboxList() {
     if (markingInboxRead || !window.confirm(`Mark every unread message in “${label}” as read?`)) return;
     setMarkingInboxRead(true);
     try {
-      const { updated } = await api.post('/mail/mark-inbox-view-read', { accountId: selectedAccountId, folder: selectedFolder });
+      const { updated, updatedIds } = await api.post('/mail/mark-inbox-view-read', { accountId: selectedAccountId, folder: selectedFolder });
+      const store = useStore.getState();
+      if (updatedIds?.length && !threadedView && store.selectedAccountId === selectedAccountId && store.selectedFolder === selectedFolder) {
+        const applied = new Set(updatedIds);
+        const rows = store.messages.map(message => applied.has(message.id) ? { ...message, is_read: true } : message);
+        store.setMessages(unreadOnly ? rows.filter(message => !message.is_read) : rows);
+      }
+      window.dispatchEvent(new Event('mailflow:inbox-groups-refresh'));
       addNotification({ type: 'success', title: updated ? `Marked ${updated} as read` : 'No unread messages in this view' });
     } catch (error) {
       addNotification({ type: 'error', title: error.message || 'Could not mark messages as read' });
