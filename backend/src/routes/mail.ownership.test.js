@@ -69,6 +69,9 @@ function fakeQuery(rawSql, params = []) {
   if (sql.includes('FROM messages m JOIN email_accounts a ON m.account_id = a.id WHERE m.id = ANY($2::uuid[]) AND a.user_id = $1')) {
     return result(params[0] === OWNER && params[1].includes(MESSAGE_ID) ? [message()] : []);
   }
+  if (sql.startsWith('UPDATE messages SET is_read') && sql.endsWith('RETURNING id')) {
+    return result(params[1].includes(MESSAGE_ID) ? [{ id: MESSAGE_ID }] : []);
+  }
   if (sql.startsWith('SELECT * FROM email_accounts WHERE id = $1')) return result([account()]);
   if (junkFolder && sql.startsWith('SELECT path FROM folders') && sql.includes("special_use = '\\Junk'")) return result([{ path: 'Junk' }]);
   if (sql.includes('count(*)')) return result([{ inbox_total: 0, bulk_total: 0 }]);

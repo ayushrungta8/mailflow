@@ -4,7 +4,7 @@
 // until it was expanded. The harness mirrors MessageList.render.test.js: node --test cannot
 // parse JSX, so the loader hook transforms .jsx with sucrase, and react-i18next is stubbed.
 
-import { test, describe } from 'node:test';
+import { after, test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -76,6 +76,9 @@ const FOLDERS = [
 ];
 
 let root;
+after(async () => {
+  if (root) await React.act(async () => root.unmount());
+});
 async function mount({ collapsed = [], hidden = [], state = {} }) {
   if (root) await React.act(async () => root.unmount());
   useStore.setState({
