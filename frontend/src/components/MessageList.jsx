@@ -1,3 +1,4 @@
+import { INBOX_GROUP_PREFIX } from './InboxGroups.jsx';
 import { Fragment, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useState } from 'react';
 import AccountMark from './AccountMark.jsx';
 import { useTranslation } from 'react-i18next';
@@ -175,6 +176,11 @@ function allFolderSearchSkips(folder, path) {
   return name.includes('trash') || name.includes('deleted');
 }
 
+const mobileInboxAction = {
+  border: 0, background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer',
+  minHeight: 44, padding: '0 10px', fontSize: 13, fontFamily: 'inherit', whiteSpace: 'nowrap',
+};
+
 function MailboxList() {
   const { t } = useTranslation();
   const uiScale = useUiScale();
@@ -218,10 +224,12 @@ function MailboxList() {
   // on every new object.
   const listOrderKey = useStore(s => JSON.stringify(listOrderFor(s.listSort, selectedAccountId, selectedFolder)));
   const listOrder = useMemo(() => JSON.parse(listOrderKey), [listOrderKey]);
-  const isAllInboxes = isUnified && !isSnoozedView;
+  const isInboxGroup = selectedFolder.startsWith(INBOX_GROUP_PREFIX);
+  const isFilteredMailbox = isInboxGroup;
+  const isAllInboxes = isUnified && !isSnoozedView && !isFilteredMailbox;
   // The Snoozed view lists single messages, each with when it comes back, and the server never
   // groups it; drawn as conversation rows it showed unread mail as read and repeated row keys.
-  const threadedView = threadedSetting && !isSnoozedView;
+  const threadedView = threadedSetting && !isSnoozedView && !isFilteredMailbox;
   const selectedAccount = accounts.find(a => a.id === selectedAccountId);
   const unifiedInboxAccountKey = accounts
     .filter(isAccountInUnifiedInbox)
@@ -2891,13 +2899,14 @@ function MailboxList() {
     : selectedFolder;
   const label = searchQuery.trim()
     ? `Search: "${searchQuery}"`
-    : isSnoozedView ? t('sidebar.snoozed') : isUnified ? t('sidebar.allInboxes') : folderLabel;
+    : isInboxGroup ? selectedFolder.slice(selectedFolder.indexOf('/', INBOX_GROUP_PREFIX.length) + 1)
+      : isSnoozedView ? t('sidebar.snoozed') : isUnified ? t('sidebar.allInboxes') : folderLabel;
   // The scope note names the folder as the header does outside a search.
   const searchScopeLabel = isSnoozedView ? t('sidebar.snoozed') : folderLabel;
   // From Trash the note offers no widening: the server's all-folder search skips Trash.
   const offerAllFolders = !allFolderSearchSkips(selectedFolderCounts, selectedFolder);
 
-  const headerUnread = isSnoozedView && isUnified ? 0
+  const headerUnread = isFilteredMailbox || (isSnoozedView && isUnified) ? 0
     : isUnified ? unreadCounts.total
     : selectedFolder === 'INBOX' ? unreadCounts.byAccount[selectedAccountId] ?? 0
       : selectedFolderCounts?.unread_count ?? 0;
@@ -2912,7 +2921,7 @@ function MailboxList() {
   const headerCountStale = headerSamples.some(s => !s?.known || s?.stale);
   const headerServerTotal = headerSamples.reduce((sum, s) => sum + (s?.totalCount || 0), 0);
   // A category tab lists one category, whether categorization is on everywhere or for this account.
-  const filteredCount = unreadOnly || (activeCategory && categorizationActive && selectedFolder === 'INBOX');
+  const filteredCount = isFilteredMailbox || unreadOnly || (activeCategory && categorizationActive && selectedFolder === 'INBOX');
 
   // Derived bulk-selection values (computed fresh each render, no stale closure risk)
   const selectionMode = selectedIds.size > 0 || selectionModeActive;
@@ -2989,7 +2998,7 @@ function MailboxList() {
       {/* ── Mobile header ───────────────────────────────────────────────── */}
       {isMobile && (
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 4,
+          display: 'flex', alignItems: 'center', gap: 6, position: 'relative', zIndex: 3,
           paddingTop: 'calc(var(--sat) + 10px)',
           paddingBottom: 'calc(10px - var(--sat-trim))', paddingLeft: 12, paddingRight: 12,
           borderBottom: '1px solid var(--border-subtle)',
@@ -3019,24 +3028,9 @@ function MailboxList() {
               margin: 0, fontSize: 16, fontWeight: 600,
               color: 'var(--text-primary)', overflow: 'hidden',
               textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              minWidth: 0, display: 'flex', alignItems: 'center',
+              minWidth: 0,
             }}>
-              {isSnoozedView && !searchQuery.trim() ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" role="img" aria-label={t('sidebar.snoozed')}>
-                  <title>{t('sidebar.snoozed')}</title>
-                  <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-                </svg>
-              ) : isAllInboxes && !searchQuery.trim() ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/>
-                  <path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/>
-                </svg>
-              ) : showInboxIcon ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={accountColor} strokeWidth="2">
-                  <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/>
-                  <path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/>
-                </svg>
-              ) : label}
+              {label}
             </h2>
             {headerUnread > 0 && !searchQuery.trim() && (
               <span style={{
@@ -3050,97 +3044,37 @@ function MailboxList() {
             )}
           </div>
 
-          {sortable && <ListSortMenu accountId={selectedAccountId} folder={selectedFolder} compact />}
-
-          {/* Unread filter */}
-          <button
-            onClick={() => setUnreadOnly(!unreadOnly)}
-            title={unreadOnly ? t('messageList.showAll') : t('messageList.unreadOnly')}
-            style={{
-              background: unreadOnly ? 'var(--accent-dim)' : 'none',
-              border: `1px solid ${unreadOnly ? 'var(--accent)' : 'transparent'}`,
-              borderRadius: 6, padding: '5px 7px',
-              color: unreadOnly ? 'var(--accent)' : 'var(--text-tertiary)',
-              cursor: 'pointer', fontSize: 11, fontWeight: 500,
-              minHeight: 44, display: 'flex', alignItems: 'center',
-            }}
-          >
-            {t('messageList.unread')}
-          </button>
-
-          {/* Sync */}
-          <button
-            onClick={handleSync}
-            disabled={syncing}
-            aria-label={t('messageList.sync')}
-            style={{
-              background: 'none', border: 'none',
-              color: syncing ? 'var(--accent)' : 'var(--text-tertiary)',
-              cursor: syncing ? 'not-allowed' : 'pointer',
-              padding: 0, borderRadius: 7, display: 'flex',
-              alignItems: 'center', justifyContent: 'center',
-              minWidth: 44, minHeight: 44,
-            }}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-              style={{ animation: syncing ? 'spin 0.8s linear infinite' : 'none' }}>
-              <polyline points="23 4 23 10 17 10"/>
-              <polyline points="1 20 1 14 7 14"/>
-              <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
-            </svg>
-          </button>
-
-          {/* Contacts */}
-          <button
-            onClick={() => setShowContacts(!showContacts)}
-            aria-label={t('contacts.title')}
-            style={{
-              background: showContacts ? 'var(--bg-hover)' : 'none', border: 'none',
-              color: showContacts ? 'var(--accent)' : 'var(--text-tertiary)',
-              cursor: 'pointer', padding: 0, borderRadius: 7, display: 'flex',
-              alignItems: 'center', justifyContent: 'center',
-              minWidth: 44, minHeight: 44,
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-              <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/>
-              <circle cx="9" cy="7" r="4"/>
-              <path d="M23 21v-2a4 4 0 00-3-3.87"/>
-              <path d="M16 3.13a4 4 0 010 7.75"/>
-            </svg>
-          </button>
-
-          {/* Select / Cancel — replaces compose button; FAB is the primary compose affordance */}
           {selectionMode ? (
-            <button
-              onClick={clearSelection}
-              style={{
-                background: 'none', border: 'none',
-                color: 'var(--accent)', cursor: 'pointer',
-                fontSize: 14, fontWeight: 500,
-                padding: '0 4px', minWidth: 52, minHeight: 44,
-                display: 'flex', alignItems: 'center',
-              }}
-            >
-              {t('common.cancel')}
-            </button>
+            <button type="button" style={mobileInboxAction} onClick={clearSelection}>{t('common.cancel')}</button>
           ) : (
-            <button
-              onClick={() => setSelectionModeActive(true)}
-              aria-label={t('messageList.selectMessages')}
-              style={{
-                background: 'none', border: 'none',
-                color: 'var(--text-secondary)', cursor: 'pointer',
-                padding: 0, borderRadius: 7,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                minWidth: 44, minHeight: 44,
+            <details style={{ flexShrink: 0, position: 'relative' }}
+              onKeyDown={event => {
+                if (event.key === 'Escape') event.currentTarget.open = false;
               }}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="3" width="18" height="18" rx="2"/>
-                <polyline points="9 11 12 14 22 4"/>
-              </svg>
-            </button>
+              onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }}>
+              <summary style={{ ...mobileInboxAction, display: 'flex', alignItems: 'center', listStyle: 'none' }}>More</summary>
+              <div style={{ position: 'absolute', right: 0, top: '100%', minWidth: 168, padding: 4,
+                background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--shadow-drawer)', borderRadius: 10 }}>
+                {sortable && <div style={{ padding: '6px 8px' }}>
+                  <ListSortMenu accountId={selectedAccountId} folder={selectedFolder} />
+                </div>}
+                {[
+                  [unreadOnly ? 'Show all messages' : 'Show unread only', () => setUnreadOnly(!unreadOnly), false],
+                  [syncing ? 'Syncing…' : 'Sync mail', handleSync, syncing],
+                  [t('contacts.title'), () => setShowContacts(!showContacts), false],
+                  [t('messageList.selectMessages'), () => setSelectionModeActive(true), false],
+                ].map(([text, action, disabled]) => (
+                  <button key={text} type="button" disabled={disabled}
+                    style={{ ...mobileInboxAction, display: 'block', width: '100%', textAlign: 'left' }}
+                    onClick={event => { event.currentTarget.closest('details').open = false; action(); }}>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            </details>
           )}
         </div>
       )}
@@ -3958,7 +3892,7 @@ function MailboxList() {
             unreadOnly={unreadOnly}
             selectedFolder={selectedFolder}
             accounts={accounts}
-            category={filteredCount && !unreadOnly && !searchQuery.trim() ? activeCategory : null}
+            category={!isFilteredMailbox && filteredCount && !unreadOnly && !searchQuery.trim() ? activeCategory : null}
             otherCategoriesHaveMail={Object.entries(categoryTotals).some(([cat, n]) => cat !== activeCategory && n > 0)}
             onClearSearch={() => { setSearchQuery(''); }}
             onRetrySearch={() => setSearchReloadToken(token => token + 1)}
@@ -4667,8 +4601,8 @@ function scopeListParams(params, accountId, folder) {
   if (accountId) {
     params.accountId = accountId;
     params.folder = folder;
-  } else if (folder === SNOOZED_FOLDER) {
-    params.folder = SNOOZED_FOLDER;
+  } else if (folder === SNOOZED_FOLDER || folder.startsWith(INBOX_GROUP_PREFIX)) {
+    params.folder = folder;
   }
   return params;
 }

@@ -1,3 +1,4 @@
+import InboxGroups, { inboxGroupKind } from './InboxGroups.jsx';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import AccountMark from './AccountMark.jsx';
 import { useTranslation } from 'react-i18next';
@@ -896,358 +897,7 @@ export default function Sidebar() {
     return items;
   };
 
-  return (
-    <div style={{
-      width: sidebarCollapsed ? 60 : sidebarWidth,
-      minWidth: sidebarCollapsed ? 60 : sidebarWidth,
-      height: isMobile ? '100%' : '100%',
-      background: 'var(--bg-secondary)',
-      borderRight: '1px solid var(--border-subtle)',
-      display: 'flex',
-      flexDirection: 'column',
-      transition: isSidebarResizing ? 'none' : 'width 0.2s ease, min-width 0.2s ease',
-      overflow: 'hidden',
-    }}>
-      {/* Header */}
-      <div style={{
-        paddingTop: 'calc(var(--sat) + 16px)',
-        paddingBottom: 'calc(16px - var(--sat-trim))', paddingLeft: 12, paddingRight: 12,
-        display: 'flex', alignItems: 'center',
-        justifyContent: 'space-between', borderBottom: '1px solid var(--border-subtle)',
-        minHeight: 56, flexShrink: 0,
-      }}>
-        {!sidebarCollapsed && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <LogoMark size={24} />
-            <span style={{ display: 'flex', alignItems: 'baseline', gap: 0 }}>
-              <span style={{
-                fontFamily: "'Syne', sans-serif",
-                fontSize: 17, fontWeight: 700,
-                color: 'var(--text-primary)',
-                letterSpacing: '-0.02em', whiteSpace: 'nowrap',
-              }}>
-                Mail
-              </span>
-              <span style={{
-                fontFamily: "'Syne', sans-serif",
-                fontSize: 17, fontWeight: 600,
-                color: 'var(--accent)',
-                letterSpacing: '-0.02em', whiteSpace: 'nowrap',
-              }}>
-                Flow
-              </span>
-            </span>
-          </div>
-        )}
-        <button
-          onClick={isMobile ? () => setMobileSidebarOpen(false) : toggleSidebar}
-          title={t('sidebar.toggleSidebar')}
-          className="btn-press"
-          style={{
-            background: 'transparent', border: '1px solid transparent', color: 'var(--text-secondary)',
-            cursor: 'pointer', padding: 6, borderRadius: 6, transition: 'all 0.1s',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            marginLeft: sidebarCollapsed ? 'auto' : 0,
-          }}
-          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-tertiary)'; e.currentTarget.style.borderColor = 'var(--border)'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'transparent'; }}
-        >
-          {isMobile ? (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          ) : (
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-              <line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/>
-            </svg>
-          )}
-        </button>
-      </div>
-
-      {/* Compose button */}
-      <div style={{ padding: '12px 10px' }}>
-        <button
-          onClick={() => openCompose({})}
-          className="btn-press"
-          style={{
-            width: '100%', padding: sidebarCollapsed ? '10px' : '10px 14px',
-            background: 'var(--accent)', border: 'none', borderRadius: 8,
-            color: 'var(--accent-text)', fontSize: 13, fontWeight: 500,
-            cursor: 'pointer', display: 'flex', alignItems: 'center',
-            justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
-            gap: 8, transition: 'opacity 0.15s',
-          }}
-          onMouseEnter={e => e.currentTarget.style.opacity = '0.85'}
-          onMouseLeave={e => e.currentTarget.style.opacity = '1'}
-        >
-          {ICONS.compose}
-          {!sidebarCollapsed && t('sidebar.compose')}
-        </button>
-      </div>
-
-      {/* Nav */}
-      <nav data-mailbox-sidebar="" style={{ flex: 1, overflow: 'hidden auto', padding: '4px 8px' }}>
-        {/* Unified Inbox — only shown with 2+ enabled accounts */}
-        {accounts.filter(a => a.enabled).length >= 2 && (
-          <NavItem
-            mailboxRow
-            icon={ICONS.inbox}
-            label={t('sidebar.allInboxes')}
-            active={isUnified && selectedFolder !== SNOOZED_FOLDER && !isScheduledView && !showContacts}
-            collapsed={sidebarCollapsed}
-            badge={unreadCounts.total}
-            badgeStale={!unreadCounts.complete}
-            onClick={() => setSelectedAccount(null, 'INBOX')}
-          />
-        )}
-
-        {/* Snoozed (#269): every account's snoozed mail in one place, soonest back first. Shown
-            while something is snoozed, and while it is open, so unsnoozing the last message does
-            not pull it away from under the reader. */}
-        {(snoozedCount > 0 || (isUnified && selectedFolder === SNOOZED_FOLDER)) && (
-          <NavItem
-            mailboxRow
-            icon={ICONS.snoozed}
-            label={t('sidebar.snoozed')}
-            active={isUnified && selectedFolder === SNOOZED_FOLDER && !showContacts}
-            collapsed={sidebarCollapsed}
-            onClick={() => setSelectedAccount(null, SNOOZED_FOLDER)}
-          />
-        )}
-
-        {/* Scheduled (#543, design 5.2): every account's scheduled messages. Shown, like Snoozed,
-            while there is any (pending or needing attention) and while it is open. The badge is the
-            pending count; a red dot and the tooltip say how many need attention. */}
-        {(scheduledCount > 0 || scheduledAttention > 0 || isScheduledView) && (
-          <NavItem
-            mailboxRow
-            icon={<SendLaterIcon size={16} />}
-            label={t('sidebar.scheduled')}
-            active={isScheduledView && !showContacts}
-            collapsed={sidebarCollapsed}
-            badge={scheduledCount}
-            badgeTitle={t('sidebar.scheduledPending', { n: scheduledCount })}
-            alert={scheduledAttention > 0 ? t('sidebar.scheduledAttention', { n: scheduledAttention }) : null}
-            onClick={() => setSelectedAccount(null, SCHEDULED_VIEW)}
-          />
-        )}
-
-        {/* Favorites section */}
-        {!sidebarCollapsed && favoriteFolders.length > 0 && (() => {
-          const visibleFaves = favoriteFolders.filter(({ accountId }) => accounts.some(a => a.id === accountId && a.enabled));
-          if (!visibleFaves.length) return null;
-          return (
-            <>
-              <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-tertiary)', padding: '8px 10px 3px' }}>
-                {t('sidebar.favorites', 'Favorites')}
-              </div>
-              {visibleFaves.map((fav, idx) => {
-                const { accountId, path, label } = fav;
-                const account = accounts.find(a => a.id === accountId);
-                if (!account) return null;
-                const accountFolders = folders[accountId] || [];
-                const folderObj = accountFolders.find(f => f.path === path);
-                // A favorite whose folder is gone (deleted, renamed elsewhere) still gets a menu, with
-                // Remove from Favorites alone: without one it could not be removed at all (#784).
-                // Only once the account's folders are loaded, or every favorite is "gone" at start.
-                const menuFolder = folderObj
-                  || (Array.isArray(folders[accountId]) ? { path, name: label || path, missing: true } : null);
-                const isActive = selectedAccountId === accountId && selectedFolder === path;
-                const favBadge = folderBadge(folderObj, account.folder_mappings, t);
-                const isRenamingThis = renamingFav?.accountId === accountId && renamingFav?.path === path;
-                const isDragging = favDragIdx === idx;
-                const isDropTarget = favDropIdx === idx && favDragIdx !== null && favDragIdx !== idx;
-                const canDrag = visibleFaves.length >= 2;
-                return (
-                  <div
-                    key={`${accountId}:${path}`}
-                    data-mailbox-row=""
-                    className="no-callout"
-                    onDragOver={e => {
-                      e.preventDefault();
-                      if (e.dataTransfer.types.includes('application/x-mailflow-message')) {
-                        e.dataTransfer.dropEffect = 'move';
-                        setMsgDragTarget(`${accountId}:${path}`);
-                      } else if (canDrag) {
-                        setFavDropIdx(idx);
-                      }
-                    }}
-                    onDragLeave={e => {
-                      if (!e.currentTarget.contains(e.relatedTarget)) setMsgDragTarget(null);
-                    }}
-                    onDrop={e => {
-                      if (e.dataTransfer.types.includes('application/x-mailflow-message')) {
-                        handleMsgDrop(e, accountId, path);
-                        return;
-                      }
-                      e.preventDefault();
-                      if (canDrag && favDragIdx !== null && favDragIdx !== idx) {
-                        const fullArr = [...favoriteFolders];
-                        const fromItem = visibleFaves[favDragIdx];
-                        const toItem = visibleFaves[idx];
-                        const fromFullIdx = fullArr.findIndex(f => f.accountId === fromItem.accountId && f.path === fromItem.path);
-                        const toFullIdx = fullArr.findIndex(f => f.accountId === toItem.accountId && f.path === toItem.path);
-                        if (fromFullIdx !== -1 && toFullIdx !== -1) {
-                          const [moved] = fullArr.splice(fromFullIdx, 1);
-                          fullArr.splice(toFullIdx, 0, moved);
-                          reorderFavoriteFolders(fullArr);
-                        }
-                      }
-                      setFavDragIdx(null);
-                      setFavDropIdx(null);
-                    }}
-                    onDragEnd={canDrag ? () => { setFavDragIdx(null); setFavDropIdx(null); } : undefined}
-                    onClick={() => { if (!isRenamingThis) setSelectedAccount(accountId, path); }}
-                    onTouchStart={e => {
-                      if (isRenamingThis) return;
-                      // Prevent iOS from processing this touch natively (drag mode,
-                      // text selection, "Copy | Look Up | Translate" callout).
-                      // touch-action: pan-y on the row lets the sidebar still scroll
-                      // vertically despite this preventDefault call.
-                      e.preventDefault();
-                      const touch = e.touches[0];
-                      const x = touch.clientX;
-                      const y = touch.clientY;
-                      favTouchStart.current = { x, y };
-                      favLongPressTimer.current = setTimeout(() => {
-                        favLongPressTimer.current = null;
-                        favTouchStart.current = null;
-                        window.getSelection()?.removeAllRanges();
-                        if (menuFolder) {
-                          setFolderCtxMenu({ x, y, accountId, folderObj: menuFolder });
-                          setAccountCtxMenu(null);
-                        }
-                      }, 500);
-                    }}
-                    onTouchMove={e => {
-                      if (!favLongPressTimer.current || !favTouchStart.current) return;
-                      const touch = e.touches[0];
-                      const dx = Math.abs(touch.clientX - favTouchStart.current.x);
-                      const dy = Math.abs(touch.clientY - favTouchStart.current.y);
-                      if (dx > 10 || dy > 10) {
-                        clearTimeout(favLongPressTimer.current);
-                        favLongPressTimer.current = null;
-                        favTouchStart.current = null;
-                      }
-                    }}
-                    onTouchEnd={() => {
-                      if (favLongPressTimer.current) {
-                        // Timer still pending → short tap, not a long-press
-                        clearTimeout(favLongPressTimer.current);
-                        favLongPressTimer.current = null;
-                        favTouchStart.current = null;
-                        if (!isRenamingThis) setSelectedAccount(accountId, path);
-                      }
-                    }}
-                    onTouchCancel={() => {
-                      clearTimeout(favLongPressTimer.current);
-                      favLongPressTimer.current = null;
-                      favTouchStart.current = null;
-                    }}
-                    onContextMenu={e => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      // Desktop right-click only — touch is fully handled above
-                      if (e.pointerType !== 'touch' && menuFolder) {
-                        setFolderCtxMenu({ x: e.clientX, y: e.clientY, accountId, folderObj: menuFolder });
-                        setAccountCtxMenu(null);
-                      }
-                    }}
-                    style={{
-                      display: 'flex', alignItems: 'center',
-                      gap: 8, padding: '7px 10px',
-                      borderRadius: 7, cursor: 'pointer',
-                      touchAction: 'pan-y',
-                      background: (msgDragTarget === `${accountId}:${path}`) ? 'var(--accent-dim)' : isActive ? 'var(--bg-hover)' : 'transparent',
-                      color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      transition: 'background 0.1s, color 0.1s',
-                      opacity: isDragging ? 0.4 : 1,
-                      borderTop: isDropTarget ? '2px solid var(--accent)' : '2px solid transparent',
-                    }}
-                    onMouseEnter={e => { if (!isActive) { e.currentTarget.style.background = 'var(--bg-tertiary)'; e.currentTarget.style.color = 'var(--text-primary)'; } }}
-                    onMouseLeave={e => { if (!isActive) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-secondary)'; } }}
-                  >
-                    {canDrag && (
-                      <span
-                        draggable={!isMobile}
-                        onDragStart={!isMobile ? () => { setFavDragIdx(idx); setFavDropIdx(null); } : undefined}
-                        style={{ color: 'var(--text-tertiary)', flexShrink: 0, display: 'flex', opacity: 0.4, cursor: isMobile ? 'default' : 'grab' }}
-                      >
-                        <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
-                          <circle cx="2" cy="2" r="1.5"/><circle cx="8" cy="2" r="1.5"/>
-                          <circle cx="2" cy="7" r="1.5"/><circle cx="8" cy="7" r="1.5"/>
-                          <circle cx="2" cy="12" r="1.5"/><circle cx="8" cy="12" r="1.5"/>
-                        </svg>
-                      </span>
-                    )}
-                    <span style={{ color: 'var(--text-tertiary)', flexShrink: 0, display: 'flex' }}>
-                      {folderIcon(path, folderObj?.special_use, account.folder_mappings)}
-                    </span>
-                    {isRenamingThis ? (
-                      <input
-                        ref={renameFavInputRef}
-                        value={renamingFav.value}
-                        onChange={e => setRenamingFav(prev => ({ ...prev, value: e.target.value }))}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            renameFavoriteFolder({ accountId, path, label: renamingFav.value.trim() });
-                            setRenamingFav(null);
-                          }
-                          if (e.key === 'Escape') setRenamingFav(null);
-                          e.stopPropagation();
-                        }}
-                        onBlur={() => setRenamingFav(null)}
-                        onClick={e => e.stopPropagation()}
-                        style={{
-                          flex: 1, fontSize: 13, background: 'var(--bg-primary)',
-                          border: '1px solid var(--accent)', borderRadius: 4,
-                          color: 'var(--text-primary)', padding: '2px 6px', outline: 'none', minWidth: 0,
-                        }}
-                      />
-                    ) : (
-                      <span style={{ fontSize: 13, fontWeight: isActive ? 500 : 400, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {label || (folderObj ? folderDisplayName(folderObj, t, account.folder_mappings, accountFolders) : (path.split('/').pop() || path))}
-                      </span>
-                    )}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                      {favBadge && (
-                        <span title={favBadge.title} style={badgeStyle(favBadge)}>
-                          {favBadge.text}
-                        </span>
-                      )}
-                      <AccountMark accountId={account.id} color={account.color} size={6} />
-                    </div>
-                  </div>
-                );
-              })}
-              {favDragIdx !== null && (
-                <div
-                  onDragOver={e => { e.preventDefault(); setFavDropIdx(visibleFaves.length); }}
-                  onDrop={e => {
-                    e.preventDefault();
-                    if (favDragIdx !== null && favDragIdx !== visibleFaves.length - 1) {
-                      const fullArr = [...favoriteFolders];
-                      const fromItem = visibleFaves[favDragIdx];
-                      const fromFullIdx = fullArr.findIndex(f => f.accountId === fromItem.accountId && f.path === fromItem.path);
-                      if (fromFullIdx !== -1) {
-                        const [moved] = fullArr.splice(fromFullIdx, 1);
-                        fullArr.push(moved);
-                        reorderFavoriteFolders(fullArr);
-                      }
-                    }
-                    setFavDragIdx(null);
-                    setFavDropIdx(null);
-                  }}
-                  style={{ height: 6, borderTop: favDropIdx === visibleFaves.length ? '2px solid var(--accent)' : '2px solid transparent' }}
-                />
-              )}
-              <div style={{ height: 1, background: 'var(--border-subtle)', margin: '4px 4px 4px' }} />
-            </>
-          );
-        })()}
-
-        {/* Per-account */}
-        {accounts.filter(account => account.enabled).map(account => {
+  function renderAccount(account, nested = false) {
           const countSnapshot = unreadCounts.snapshots?.[account.id];
           const accountBadge = unreadBadge({ count: unreadCounts.byAccount[account.id],
             known: Number.isFinite(unreadCounts.byAccount[account.id]) && countSnapshot?.known !== false,
@@ -1273,7 +923,15 @@ export default function Sidebar() {
             <div key={account.id}>
               {/* Only the collapsed row may carry a button role: expanded, it holds
                   the expand toggle, and a button cannot nest inside a button. */}
-              <div
+              {nested ? (
+                <button type="button" aria-expanded={Boolean(expanded)}
+                  onClick={() => toggleAccount(account.id)}
+                  onContextMenu={e => openAccountCtxMenu(e, account)}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 12px',
+                    border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--text-tertiary)', fontSize: 12 }}>
+                  {ICONS.folder} {account.name} folders <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                </button>
+              ) : <div
                 data-mailbox-row=""
                 style={{
                   display: 'flex', alignItems: 'center', gap: 8,
@@ -1381,7 +1039,7 @@ export default function Sidebar() {
                     </div>
                   </>
                 )}
-              </div>
+              </div>}
 
               {/* Folder tree */}
               {expanded && !sidebarCollapsed && (() => {
@@ -1711,7 +1369,360 @@ export default function Sidebar() {
               })()}
             </div>
           );
-        })}
+  }
+
+  const drawerWidth = isMobile ? 'min(320px, calc(100vw - 28px))' : sidebarCollapsed ? 60 : sidebarWidth;
+  return (
+    <div style={{
+      width: drawerWidth,
+      minWidth: drawerWidth,
+      height: isMobile ? '100%' : '100%',
+      background: 'var(--bg-secondary)',
+      borderRight: '1px solid var(--border-subtle)',
+      display: 'flex',
+      flexDirection: 'column',
+      transition: isSidebarResizing ? 'none' : 'width 0.2s ease, min-width 0.2s ease',
+      overflow: 'hidden',
+    }}>
+      {/* Header */}
+      <div style={{
+        paddingTop: 'calc(var(--sat) + 16px)',
+        paddingBottom: 'calc(16px - var(--sat-trim))', paddingLeft: 12, paddingRight: 12,
+        display: 'flex', alignItems: 'center',
+        justifyContent: 'space-between', borderBottom: '1px solid var(--border-subtle)',
+        minHeight: 56, flexShrink: 0,
+      }}>
+        {!sidebarCollapsed && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <LogoMark size={24} />
+            <span style={{ display: 'flex', alignItems: 'baseline', gap: 0 }}>
+              <span style={{
+                fontFamily: "'Syne', sans-serif",
+                fontSize: 17, fontWeight: 700,
+                color: 'var(--text-primary)',
+                letterSpacing: '-0.02em', whiteSpace: 'nowrap',
+              }}>
+                Mail
+              </span>
+              <span style={{
+                fontFamily: "'Syne', sans-serif",
+                fontSize: 17, fontWeight: 600,
+                color: 'var(--accent)',
+                letterSpacing: '-0.02em', whiteSpace: 'nowrap',
+              }}>
+                Flow
+              </span>
+            </span>
+          </div>
+        )}
+        <button
+          onClick={isMobile ? () => setMobileSidebarOpen(false) : toggleSidebar}
+          title={t('sidebar.toggleSidebar')}
+          className="btn-press"
+          style={{
+            background: 'transparent', border: '1px solid transparent', color: 'var(--text-secondary)',
+            cursor: 'pointer', padding: 6, borderRadius: 6, transition: 'all 0.1s',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            marginLeft: sidebarCollapsed ? 'auto' : 0,
+          }}
+          onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-tertiary)'; e.currentTarget.style.borderColor = 'var(--border)'; }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'transparent'; }}
+        >
+          {isMobile ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+              <line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          )}
+        </button>
+      </div>
+
+      {/* Compose button */}
+      <div style={{ padding: '12px 10px' }}>
+        <button
+          onClick={() => openCompose({})}
+          className="btn-press"
+          style={{
+            width: '100%', padding: sidebarCollapsed ? '10px' : '10px 14px',
+            background: 'var(--accent)', border: 'none', borderRadius: 8,
+            color: 'var(--accent-text)', fontSize: 13, fontWeight: 500,
+            cursor: 'pointer', display: 'flex', alignItems: 'center',
+            justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+            gap: 8, transition: 'opacity 0.15s',
+          }}
+          onMouseEnter={e => e.currentTarget.style.opacity = '0.85'}
+          onMouseLeave={e => e.currentTarget.style.opacity = '1'}
+        >
+          {ICONS.compose}
+          {!sidebarCollapsed && t('sidebar.compose')}
+        </button>
+      </div>
+
+      {/* Nav */}
+      <nav data-mailbox-sidebar="" style={{ flex: 1, overflow: 'hidden auto', padding: '4px 8px' }}>
+        <InboxGroups collapsed={sidebarCollapsed} renderFolders={account => renderAccount(account, true)} />
+        {/* Unified Inbox — only shown with 2+ enabled accounts */}
+        {accounts.filter(a => a.enabled).length >= 2 && (
+          <NavItem
+            mailboxRow
+            icon={ICONS.inbox}
+            label={t('sidebar.allInboxes')}
+            active={isUnified && selectedFolder === 'INBOX' && !showContacts}
+            collapsed={sidebarCollapsed}
+            badge={unreadCounts.total}
+            badgeStale={!unreadCounts.complete}
+            onClick={() => setSelectedAccount(null, 'INBOX')}
+          />
+        )}
+
+        {/* Snoozed (#269): every account's snoozed mail in one place, soonest back first. Shown
+            while something is snoozed, and while it is open, so unsnoozing the last message does
+            not pull it away from under the reader. */}
+        {(snoozedCount > 0 || (isUnified && selectedFolder === SNOOZED_FOLDER)) && (
+          <NavItem
+            mailboxRow
+            icon={ICONS.snoozed}
+            label={t('sidebar.snoozed')}
+            active={isUnified && selectedFolder === SNOOZED_FOLDER && !showContacts}
+            collapsed={sidebarCollapsed}
+            onClick={() => setSelectedAccount(null, SNOOZED_FOLDER)}
+          />
+        )}
+
+        {/* Scheduled (#543, design 5.2): every account's scheduled messages. Shown, like Snoozed,
+            while there is any (pending or needing attention) and while it is open. The badge is the
+            pending count; a red dot and the tooltip say how many need attention. */}
+        {(scheduledCount > 0 || scheduledAttention > 0 || isScheduledView) && (
+          <NavItem
+            mailboxRow
+            icon={<SendLaterIcon size={16} />}
+            label={t('sidebar.scheduled')}
+            active={isScheduledView && !showContacts}
+            collapsed={sidebarCollapsed}
+            badge={scheduledCount}
+            badgeTitle={t('sidebar.scheduledPending', { n: scheduledCount })}
+            alert={scheduledAttention > 0 ? t('sidebar.scheduledAttention', { n: scheduledAttention }) : null}
+            onClick={() => setSelectedAccount(null, SCHEDULED_VIEW)}
+          />
+        )}
+
+        {/* Favorites section */}
+        {!sidebarCollapsed && favoriteFolders.length > 0 && (() => {
+          const visibleFaves = favoriteFolders.filter(({ accountId }) => accounts.some(a => a.id === accountId && a.enabled));
+          if (!visibleFaves.length) return null;
+          return (
+            <>
+              <div style={{ fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-tertiary)', padding: '8px 10px 3px' }}>
+                {t('sidebar.favorites', 'Favorites')}
+              </div>
+              {visibleFaves.map((fav, idx) => {
+                const { accountId, path, label } = fav;
+                const account = accounts.find(a => a.id === accountId);
+                if (!account) return null;
+                const accountFolders = folders[accountId] || [];
+                const folderObj = accountFolders.find(f => f.path === path);
+                // Deleted favorites still get a removal menu once folders have loaded.
+                const menuFolder = folderObj
+                  || (Array.isArray(folders[accountId]) ? { path, name: label || path, missing: true } : null);
+                const isActive = selectedAccountId === accountId && selectedFolder === path;
+                const favBadge = folderBadge(folderObj, account.folder_mappings, t);
+                const isRenamingThis = renamingFav?.accountId === accountId && renamingFav?.path === path;
+                const isDragging = favDragIdx === idx;
+                const isDropTarget = favDropIdx === idx && favDragIdx !== null && favDragIdx !== idx;
+                const canDrag = visibleFaves.length >= 2;
+                return (
+                  <div
+                    key={`${accountId}:${path}`}
+                    data-mailbox-row=""
+                    className="no-callout"
+                    onDragOver={e => {
+                      e.preventDefault();
+                      if (e.dataTransfer.types.includes('application/x-mailflow-message')) {
+                        e.dataTransfer.dropEffect = 'move';
+                        setMsgDragTarget(`${accountId}:${path}`);
+                      } else if (canDrag) {
+                        setFavDropIdx(idx);
+                      }
+                    }}
+                    onDragLeave={e => {
+                      if (!e.currentTarget.contains(e.relatedTarget)) setMsgDragTarget(null);
+                    }}
+                    onDrop={e => {
+                      if (e.dataTransfer.types.includes('application/x-mailflow-message')) {
+                        handleMsgDrop(e, accountId, path);
+                        return;
+                      }
+                      e.preventDefault();
+                      if (canDrag && favDragIdx !== null && favDragIdx !== idx) {
+                        const fullArr = [...favoriteFolders];
+                        const fromItem = visibleFaves[favDragIdx];
+                        const toItem = visibleFaves[idx];
+                        const fromFullIdx = fullArr.findIndex(f => f.accountId === fromItem.accountId && f.path === fromItem.path);
+                        const toFullIdx = fullArr.findIndex(f => f.accountId === toItem.accountId && f.path === toItem.path);
+                        if (fromFullIdx !== -1 && toFullIdx !== -1) {
+                          const [moved] = fullArr.splice(fromFullIdx, 1);
+                          fullArr.splice(toFullIdx, 0, moved);
+                          reorderFavoriteFolders(fullArr);
+                        }
+                      }
+                      setFavDragIdx(null);
+                      setFavDropIdx(null);
+                    }}
+                    onDragEnd={canDrag ? () => { setFavDragIdx(null); setFavDropIdx(null); } : undefined}
+                    onClick={() => { if (!isRenamingThis) setSelectedAccount(accountId, path); }}
+                    onTouchStart={e => {
+                      if (isRenamingThis) return;
+                      // Prevent iOS from processing this touch natively (drag mode,
+                      // text selection, "Copy | Look Up | Translate" callout).
+                      // touch-action: pan-y on the row lets the sidebar still scroll
+                      // vertically despite this preventDefault call.
+                      e.preventDefault();
+                      const touch = e.touches[0];
+                      const x = touch.clientX;
+                      const y = touch.clientY;
+                      favTouchStart.current = { x, y };
+                      favLongPressTimer.current = setTimeout(() => {
+                        favLongPressTimer.current = null;
+                        favTouchStart.current = null;
+                        window.getSelection()?.removeAllRanges();
+                        if (menuFolder) {
+                          setFolderCtxMenu({ x, y, accountId, folderObj: menuFolder });
+                          setAccountCtxMenu(null);
+                        }
+                      }, 500);
+                    }}
+                    onTouchMove={e => {
+                      if (!favLongPressTimer.current || !favTouchStart.current) return;
+                      const touch = e.touches[0];
+                      const dx = Math.abs(touch.clientX - favTouchStart.current.x);
+                      const dy = Math.abs(touch.clientY - favTouchStart.current.y);
+                      if (dx > 10 || dy > 10) {
+                        clearTimeout(favLongPressTimer.current);
+                        favLongPressTimer.current = null;
+                        favTouchStart.current = null;
+                      }
+                    }}
+                    onTouchEnd={() => {
+                      if (favLongPressTimer.current) {
+                        // Timer still pending → short tap, not a long-press
+                        clearTimeout(favLongPressTimer.current);
+                        favLongPressTimer.current = null;
+                        favTouchStart.current = null;
+                        if (!isRenamingThis) setSelectedAccount(accountId, path);
+                      }
+                    }}
+                    onTouchCancel={() => {
+                      clearTimeout(favLongPressTimer.current);
+                      favLongPressTimer.current = null;
+                      favTouchStart.current = null;
+                    }}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      // Desktop right-click only — touch is fully handled above
+                      if (e.pointerType !== 'touch' && menuFolder) {
+                        setFolderCtxMenu({ x: e.clientX, y: e.clientY, accountId, folderObj: menuFolder });
+                        setAccountCtxMenu(null);
+                      }
+                    }}
+                    style={{
+                      display: 'flex', alignItems: 'center',
+                      gap: 8, padding: '7px 10px',
+                      borderRadius: 7, cursor: 'pointer',
+                      touchAction: 'pan-y',
+                      background: (msgDragTarget === `${accountId}:${path}`) ? 'var(--accent-dim)' : isActive ? 'var(--bg-hover)' : 'transparent',
+                      color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      transition: 'background 0.1s, color 0.1s',
+                      opacity: isDragging ? 0.4 : 1,
+                      borderTop: isDropTarget ? '2px solid var(--accent)' : '2px solid transparent',
+                    }}
+                    onMouseEnter={e => { if (!isActive) { e.currentTarget.style.background = 'var(--bg-tertiary)'; e.currentTarget.style.color = 'var(--text-primary)'; } }}
+                    onMouseLeave={e => { if (!isActive) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-secondary)'; } }}
+                  >
+                    {canDrag && (
+                      <span
+                        draggable={!isMobile}
+                        onDragStart={!isMobile ? () => { setFavDragIdx(idx); setFavDropIdx(null); } : undefined}
+                        style={{ color: 'var(--text-tertiary)', flexShrink: 0, display: 'flex', opacity: 0.4, cursor: isMobile ? 'default' : 'grab' }}
+                      >
+                        <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
+                          <circle cx="2" cy="2" r="1.5"/><circle cx="8" cy="2" r="1.5"/>
+                          <circle cx="2" cy="7" r="1.5"/><circle cx="8" cy="7" r="1.5"/>
+                          <circle cx="2" cy="12" r="1.5"/><circle cx="8" cy="12" r="1.5"/>
+                        </svg>
+                      </span>
+                    )}
+                    <span style={{ color: 'var(--text-tertiary)', flexShrink: 0, display: 'flex' }}>
+                      {folderIcon(path, folderObj?.special_use, account.folder_mappings)}
+                    </span>
+                    {isRenamingThis ? (
+                      <input
+                        ref={renameFavInputRef}
+                        value={renamingFav.value}
+                        onChange={e => setRenamingFav(prev => ({ ...prev, value: e.target.value }))}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            renameFavoriteFolder({ accountId, path, label: renamingFav.value.trim() });
+                            setRenamingFav(null);
+                          }
+                          if (e.key === 'Escape') setRenamingFav(null);
+                          e.stopPropagation();
+                        }}
+                        onBlur={() => setRenamingFav(null)}
+                        onClick={e => e.stopPropagation()}
+                        style={{
+                          flex: 1, fontSize: 13, background: 'var(--bg-primary)',
+                          border: '1px solid var(--accent)', borderRadius: 4,
+                          color: 'var(--text-primary)', padding: '2px 6px', outline: 'none', minWidth: 0,
+                        }}
+                      />
+                    ) : (
+                      <span style={{ fontSize: 13, fontWeight: isActive ? 500 : 400, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {label || (folderObj ? folderDisplayName(folderObj, t, account.folder_mappings, accountFolders) : (path.split('/').pop() || path))}
+                      </span>
+                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                      {favBadge && (
+                        <span title={favBadge.title} style={badgeStyle(favBadge)}>
+                          {favBadge.text}
+                        </span>
+                      )}
+                      <AccountMark accountId={account.id} color={account.color} size={6} />
+                    </div>
+                  </div>
+                );
+              })}
+              {favDragIdx !== null && (
+                <div
+                  onDragOver={e => { e.preventDefault(); setFavDropIdx(visibleFaves.length); }}
+                  onDrop={e => {
+                    e.preventDefault();
+                    if (favDragIdx !== null && favDragIdx !== visibleFaves.length - 1) {
+                      const fullArr = [...favoriteFolders];
+                      const fromItem = visibleFaves[favDragIdx];
+                      const fromFullIdx = fullArr.findIndex(f => f.accountId === fromItem.accountId && f.path === fromItem.path);
+                      if (fromFullIdx !== -1) {
+                        const [moved] = fullArr.splice(fromFullIdx, 1);
+                        fullArr.push(moved);
+                        reorderFavoriteFolders(fullArr);
+                      }
+                    }
+                    setFavDragIdx(null);
+                    setFavDropIdx(null);
+                  }}
+                  style={{ height: 6, borderTop: favDropIdx === visibleFaves.length ? '2px solid var(--accent)' : '2px solid transparent' }}
+                />
+              )}
+              <div style={{ height: 1, background: 'var(--border-subtle)', margin: '4px 4px 4px' }} />
+            </>
+          );
+        })()}
+
+        {accounts.filter(account => account.enabled && (sidebarCollapsed || !inboxGroupKind(account)))
+          .map(account => renderAccount(account))}
       </nav>
 
       {/* Bottom — mobile: inline user section; desktop: user menu button */}

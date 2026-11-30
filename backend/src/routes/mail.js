@@ -1,3 +1,4 @@
+import { listInboxGroups } from '../services/inboxGroups.js';
 import { notifyMessageRowsDeleted } from '../services/messageRowsDeleted.js';
 import { STATUS_STALE_MS } from '../services/folderStatus.js';
 import { Router } from 'express';
@@ -180,6 +181,10 @@ function notifyMailMutation(rows, userId) {
     }).catch(err => console.warn('onMailMutation hook failed:', err.message));
   }
 }
+
+router.get('/inbox-groups', async (req, res) => {
+  res.json(await listInboxGroups(req.session.userId, NOT_PLACEHOLDER_SQL));
+});
 
 // Get messages (unified or per-account/folder)
 router.get('/messages', async (req, res) => {
