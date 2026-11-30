@@ -101,6 +101,7 @@ function GroupLists({ userId, renderFolders }) {
       const title = sender ? 'Gmail' : 'Zoho';
       const open = Boolean(expanded[accountId]);
       const inboxSelected = selectedAccountId === accountId && selected === 'INBOX' && !showContacts;
+      const totalUnread = rows.reduce((total, row) => total + row.unread, 0);
       const matching = sender && search.trim()
         ? rows.filter(({ address }) => address.includes(search.trim().toLowerCase())).slice(0, 100)
         : rows.filter(({ address, unread }) => {
@@ -118,8 +119,10 @@ function GroupLists({ userId, renderFolders }) {
           }
         }} style={{ ...buttonStyle, width: '100%', fontWeight: 600,
           background: inboxSelected ? 'var(--bg-tertiary)' : 'transparent' }}>
-          <span style={{ display: 'inline-flex', gap: 9, alignItems: 'center' }}><GroupIcon sender={sender} />{title}</span>
+          <span style={{ display: 'inline-flex', gap: 9, alignItems: 'center' }}><img src={`/mail-provider-icons/${sender ? 'gmail' : 'zoho'}.png`} alt=""
+              width="17" height="17" style={{ objectFit: 'contain', flexShrink: 0 }} />{title}</span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+          {groups.some(group => group.accountId === accountId) && <UnreadBadge count={totalUnread} />}
           <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
             strokeWidth="1.5" style={{ transform: open ? 'rotate(90deg)' : undefined, color: 'var(--text-tertiary)' }}>
             <path d="m6 3 5 5-5 5" />
