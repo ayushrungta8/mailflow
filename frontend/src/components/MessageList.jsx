@@ -4611,10 +4611,10 @@ function MailboxList() {
             style={{
               pointerEvents: fabVisible ? 'auto' : 'none',
               minHeight: 48, padding: '0 16px', borderRadius: 14,
-              background: 'var(--accent)', border: 'none',
+              background: 'var(--compose-bg, var(--accent))', border: 'none',
               boxShadow: 'var(--shadow-popover)', cursor: 'pointer',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              color: 'var(--accent-text)', gap: 8, fontSize: 14, fontWeight: 600,
+              color: 'var(--compose-text, var(--accent-text))', gap: 8, fontSize: 14, fontWeight: 600,
               opacity: fabVisible ? 1 : 0,
               transform: fabVisible ? 'scale(1)' : 'scale(0.8)',
               transition: 'opacity 0.2s ease, transform 0.2s ease',

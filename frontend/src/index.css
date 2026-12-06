@@ -774,3 +774,14 @@ body, #root {
   border-start-start-radius: 0;
   border-start-end-radius: 0;
 }
+
+:root[data-mailflow-theme="graphite"] {
+  --sender-avatar-color: #272727;
+  --compose-bg: #252525;
+  --compose-text: var(--text-primary);
+}
+
+:root[data-mailflow-theme="graphite"] input::placeholder {
+  color: var(--text-tertiary);
+  opacity: 1;
+}

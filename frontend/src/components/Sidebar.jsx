@@ -1452,8 +1452,8 @@ export default function Sidebar() {
           className="btn-press"
           style={{
             width: '100%', padding: sidebarCollapsed ? '10px' : '10px 14px',
-            background: 'var(--accent)', border: 'none', borderRadius: 8,
-            color: 'var(--accent-text)', fontSize: 13, fontWeight: 500,
+            background: 'var(--compose-bg, var(--accent))', border: 'none', borderRadius: 8,
+            color: 'var(--compose-text, var(--accent-text))', fontSize: 13, fontWeight: 500,
             cursor: 'pointer', display: 'flex', alignItems: 'center',
             justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
             gap: 8, transition: 'opacity 0.15s',
