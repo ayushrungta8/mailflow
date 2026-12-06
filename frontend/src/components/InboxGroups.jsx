@@ -42,7 +42,6 @@ function GroupLists({ userId, renderFolders }) {
   const unreadTotal = useStore(s => s.unreadCounts.total);
   const [groups, setGroups] = useState([]);
   const [error, setError] = useState(false);
-  const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState({ recipient: false, sender: false });
   const pinKey = `mailflow_sender_pins_${userId}`;
   const [pins, setPins] = useState(() => {
@@ -114,12 +113,10 @@ function GroupLists({ userId, renderFolders }) {
       const open = Boolean(expanded[accountId]);
       const inboxSelected = selectedAccountId === accountId && selected === 'INBOX' && !showContacts;
       const totalUnread = rows.reduce((total, row) => total + row.unread, 0);
-      const matching = sender && search.trim()
-        ? rows.filter(({ address }) => address.includes(search.trim().toLowerCase())).slice(0, 100)
-        : rows.filter(({ address, unread }) => {
-            const folder = groupFolder(accountId, address);
-            return !sender || unread > 0 || pins.includes(folder) || selected === folder;
-          });
+      const visibleRows = rows.filter(({ address, unread }) => {
+        const folder = groupFolder(accountId, address);
+        return !sender || unread > 0 || pins.includes(folder) || selected === folder;
+      });
       return <section key={accountId} style={{ margin: '5px 0', borderTop: '1px solid var(--border-subtle)', paddingTop: 4 }}>
         <div style={{
           display: 'flex', borderRadius: 6,
@@ -147,15 +144,11 @@ function GroupLists({ userId, renderFolders }) {
           </button>
         </div>
         {open && <>
-          {sender && <input type="search" aria-label="Find a Gmail sender" placeholder="Find a sender"
-            value={search} onChange={event => setSearch(event.target.value)}
-            style={{ width: 'calc(100% - 12px)', margin: 6, padding: '4px 7px', fontSize: 12, lineHeight: '18px', color: 'var(--text-primary)',
-              background: 'var(--bg-primary)', border: '1px solid var(--border-subtle)', borderRadius: 6 }} />}
-          {!matching.length && <div style={{ padding: '4px 12px', color: 'var(--text-tertiary)', fontSize: 12 }}>
-            {search.trim() ? 'No matching senders' : 'No unread or pinned senders'}
+          {!visibleRows.length && <div style={{ padding: '4px 12px', color: 'var(--text-tertiary)', fontSize: 12 }}>
+            No unread or pinned senders
           </div>}
           <div style={{ maxHeight: 300, overflowY: 'auto', paddingLeft: 8 }}>
-            {matching.map(({ address, unread }) => {
+            {visibleRows.map(({ address, unread }) => {
               const folder = groupFolder(accountId, address);
               const pinned = pins.includes(folder);
               return <div key={address} style={{ display: 'flex', alignItems: 'center' }}>
