@@ -181,7 +181,7 @@ function GroupLists({ userId, renderFolders }) {
 function UnreadBadge({ count }) {
   return <span aria-label={`${count} unread`} style={{
     fontVariantNumeric: 'tabular-nums', background: count ? 'var(--accent)' : 'var(--bg-tertiary)',
-    color: count ? 'white' : 'var(--text-tertiary)', borderRadius: 12, padding: '1px 6px', flexShrink: 0,
+    color: count ? 'var(--accent-text)' : 'var(--text-tertiary)', borderRadius: 12, padding: '1px 6px', flexShrink: 0,
   }}>{count}</span>;
 }
 
