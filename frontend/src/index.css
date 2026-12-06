@@ -763,3 +763,22 @@ body, #root {
   opacity: 1;
   font-style: italic;
 }
+
+.mobile-inbox-row {
+  margin-inline: 8px;
+}
+
+.mobile-inbox-row[data-unread] {
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.mobile-inbox-row[data-unread]:has(+ .mobile-inbox-row[data-unread]) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.mobile-inbox-row[data-unread] + .mobile-inbox-row[data-unread] {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}

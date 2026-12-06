@@ -95,6 +95,8 @@ const MANUAL_SYNC_FALLBACK_MS = [5000, 15000];
 // One height for the desktop list toolbar's controls, text and icon alike, so they line up (#766).
 // The mobile toolbar keeps its 44px touch targets.
 const TOOLBAR_CONTROL_HEIGHT = 24;
+const MOBILE_UNREAD_BACKGROUND = 'color-mix(in srgb, var(--bg-primary) 94%, var(--accent))';
+const MOBILE_INBOX_ROW_PADDING = '14px 8px';
 
 const SWIPE_ACTIONS = {
   archive: { color: 'var(--amber, #d97706)' },
@@ -3038,13 +3040,10 @@ function MailboxList() {
       {/* ── Mobile header ───────────────────────────────────────────────── */}
       {isMobile && (
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 6, position: 'relative', zIndex: 3,
+          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px', position: 'relative', zIndex: 3,
           paddingTop: 'calc(var(--sat) + 10px)',
-          paddingBottom: 'calc(10px - var(--sat-trim))', paddingLeft: 12, paddingRight: 12,
-          borderBottom: '1px solid var(--border-subtle)',
-          boxShadow: listScrolled ? '0 1px 10px rgba(0,0,0,0.2)' : 'none',
-          transition: 'box-shadow 0.2s ease',
-          background: 'var(--bg-secondary)', flexShrink: 0,
+          paddingBottom: 'calc(8px - var(--sat-trim))', paddingLeft: 16, paddingRight: 16,
+          background: 'var(--bg-primary)', flexShrink: 0,
         }}>
           {/* Hamburger */}
           <button
@@ -3054,7 +3053,7 @@ function MailboxList() {
               background: 'none', border: 'none', color: 'var(--text-secondary)',
               cursor: 'pointer', padding: 0, borderRadius: 7,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              minWidth: 44, minHeight: 44,
+              minWidth: 44, minHeight: 44, marginLeft: -8,
             }}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
@@ -3062,26 +3061,9 @@ function MailboxList() {
             </svg>
           </button>
 
-          {/* Folder / account title + unread count */}
-          <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
-            <h2 style={{
-              margin: 0, fontSize: 16, fontWeight: 600,
-              color: 'var(--text-primary)', overflow: 'hidden',
-              textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              minWidth: 0,
-            }}>
-              {label}
-            </h2>
-            {headerUnread > 0 && !searchQuery.trim() && (
-              <span style={{
-                flexShrink: 0,
-                fontSize: 11, fontWeight: 600, color: 'var(--accent-text)',
-                background: 'var(--accent)', padding: '1px 7px',
-                borderRadius: 10, minWidth: 20, textAlign: 'center',
-              }}>
-                {headerUnread > 999 ? '999+' : headerUnread}
-              </span>
-            )}
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <img src={`${import.meta.env?.BASE_URL ?? '/'}icon-192.png`} alt="" width={24} height={24} />
+            <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>Mail<span style={{ color: 'var(--accent)' }}>Flow</span></span>
           </div>
 
           {selectionMode ? (
@@ -3117,6 +3099,28 @@ function MailboxList() {
               </div>
             </details>
           )}
+          {/* Folder / account title + unread count */}
+          <div style={{ flex: '0 0 100%', minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, paddingTop: 8, overflow: 'hidden' }}>
+            <h2 style={{
+              margin: 0, fontSize: 26, fontWeight: 700,
+              color: 'var(--text-primary)', overflow: 'hidden',
+              textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              minWidth: 0,
+            }}>
+              {label}
+            </h2>
+            {headerUnread > 0 && !searchQuery.trim() && (
+              <span style={{
+                flexShrink: 0,
+                fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)',
+                background: 'var(--bg-tertiary)', padding: '1px 7px',
+                borderRadius: 10, minWidth: 20, textAlign: 'center',
+              }}>
+                {headerUnread > 999 ? '999+' : headerUnread}
+              </span>
+            )}
+          </div>
+
         </div>
       )}
 
@@ -3529,10 +3533,10 @@ function MailboxList() {
 
       {/* Mobile search bar (rendered outside the scrollable list so it stays pinned) */}
       {isMobile && (
-        <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
+        <div style={{ padding: '6px 16px 14px', flexShrink: 0 }}>
           <div style={{ position: 'relative' }}>
             <div style={{
-              position: 'absolute', left: 10, top: '50%',
+              position: 'absolute', left: 14, top: '50%',
               transform: 'translateY(-50%)', color: 'var(--text-tertiary)',
               pointerEvents: 'none',
             }}>
@@ -3547,9 +3551,9 @@ function MailboxList() {
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               style={{
-                width: '100%', padding: '8px 10px 8px 32px',
+                width: '100%', minHeight: 44, padding: '8px 36px 8px 36px',
                 background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
-                borderRadius: 8, color: 'var(--text-primary)', fontSize: 13,
+                borderRadius: 12, color: 'var(--text-primary)', fontSize: 16,
                 outline: 'none', boxSizing: 'border-box',
               }}
               onFocus={e => e.target.style.borderColor = 'var(--accent)'}
@@ -4585,7 +4589,7 @@ function MailboxList() {
           zIndex: 200,
           display: 'flex',
           flexDirection: 'column',
-          alignItems: 'center',
+          alignItems: 'flex-end',
           gap: 12,
           pointerEvents: 'none',
         }}>
@@ -4611,13 +4615,14 @@ function MailboxList() {
           <button
             onClick={() => openCompose({})}
             aria-label={t('messageList.composeAriaLabel')}
+            tabIndex={fabVisible ? undefined : -1}
             style={{
               pointerEvents: fabVisible ? 'auto' : 'none',
-              width: 44, height: 44, borderRadius: '50%',
+              minHeight: 48, padding: '0 16px', borderRadius: 14,
               background: 'var(--accent)', border: 'none',
               boxShadow: 'var(--shadow-popover)', cursor: 'pointer',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              color: 'var(--accent-text)',
+              color: 'var(--accent-text)', gap: 8, fontSize: 14, fontWeight: 600,
               opacity: fabVisible ? 1 : 0,
               transform: fabVisible ? 'scale(1)' : 'scale(0.8)',
               transition: 'opacity 0.2s ease, transform 0.2s ease',
@@ -4630,6 +4635,7 @@ function MailboxList() {
               <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
               <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
             </svg>
+            {t('messageList.compose')}
           </button>
         </div>
       )}
@@ -4850,8 +4856,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
 
   const hasAvatar = !isNarrow && !isMobile;
   // Avatars render on desktop always, and on mobile when the user opts in (#213). Selection/
-  // checkbox behaviour stays tied to hasAvatar (desktop only) — showAvatar only controls display,
-  // so the mobile row keeps its own unread-dot/checkbox layout and the avatar is non-interactive.
+  // checkbox behaviour stays tied to hasAvatar (desktop only).
   const showAvatar = hasAvatar || (isMobile && showMobileAvatars && !selectionMode);
   const avatarAsCheckbox = hasAvatar && selectionMode;
   // Identity-matched selection (parity with the flat MessageRow's isSelectedRow): a GTD sidebar
@@ -4865,15 +4870,22 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
   const isLastViewed = selectedHere
     || (!isMobile && (lastViewedMessageId === message.id
     || (lastViewedMessageId && threadMsgs?.some(m => m.id === lastViewedMessageId))));
-  const bgDefault = isMobile ? 'var(--bg-primary)' : 'transparent';
+  // A solid foreground keeps the swipe actions hidden until the row moves.
+  const mobileBg = unreadCount > 0 ? MOBILE_UNREAD_BACKGROUND : 'var(--bg-primary)';
+  const bgDefault = isMobile ? mobileBg : 'transparent';
   const rowBg = isChecked
     ? 'var(--accent-dim)'
-    : (isExpanded ? 'var(--bg-secondary)' : (hovered ? 'var(--bg-tertiary)' : (isLastViewed ? 'var(--accent-glow)' : bgDefault)));
+    : (isExpanded ? (isMobile ? mobileBg : 'var(--bg-secondary)') : (hovered ? 'var(--bg-tertiary)' : (isLastViewed ? 'var(--accent-glow)' : bgDefault)));
   const leftActionView = getSwipeActionView(swipeRightAction, message, t, unreadCount);
   const rightActionView = getSwipeActionView(swipeLeftAction, message, t, unreadCount);
 
   return (
-    <div data-msgid={message.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+    <div
+      data-msgid={message.id}
+      className={isMobile ? 'mobile-inbox-row' : undefined}
+      data-unread={isMobile && unreadCount > 0 ? '' : undefined}
+      style={{ borderBottom: '1px solid var(--border-subtle)' }}
+    >
       {/* Swipe container wraps only the header row */}
       <div style={{ position: 'relative', overflow: 'hidden' }}>
 
@@ -4910,14 +4922,15 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
         }}
         onContextMenu={!isMobile ? (e => onContextMenu(e, message)) : undefined}
         style={{
-          display: 'flex', alignItems: 'flex-start', gap: 10,
-          padding: '11px 14px', cursor: 'pointer',
+          display: 'flex', alignItems: 'flex-start', gap: isMobile ? 12 : 10,
+          padding: isMobile ? MOBILE_INBOX_ROW_PADDING : '11px 14px', cursor: 'pointer',
           background: rowBg, transition: 'background 0.1s',
           position: 'relative',
           willChange: isMobile ? 'transform' : undefined,
         }}
       >
-        {/* Left indicator: checkbox in selection mode (narrow/mobile), unread dot otherwise */}
+        {isMobile && unreadCount > 0 && <span className="sr-only">{t('messageList.unread')}</span>}
+        {/* Left indicator: selection checkbox or desktop unread dot */}
         {!hasAvatar ? (
           selectionMode ? (
             <div style={{
@@ -4933,7 +4946,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
               />
             </div>
           ) : (
-            unreadCount > 0 && (
+            !isMobile && unreadCount > 0 && (
               <div className="unread-dot" style={{
                 position: 'absolute', left: 3, top: '50%', transform: 'translateY(-50%)',
                 width: 7, height: 7, borderRadius: '50%', background: 'var(--accent)',
@@ -4954,11 +4967,13 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
           <div
             onClick={selectionMode ? e => { e.stopPropagation(); onToggleSelect(message.id); } : undefined}
             style={{
-              width: 30, height: 30, borderRadius: '50%', flexShrink: 0,
+              width: isMobile ? 38 : 30, height: isMobile ? 38 : 30, borderRadius: '50%', flexShrink: 0,
               position: 'relative', overflow: 'hidden',
               background: avatarAsCheckbox
                 ? (isChecked ? 'var(--accent)' : 'var(--bg-tertiary)')
-                : senderColor(message.from_email || message.from_name),
+                : isMobile
+                  ? `color-mix(in srgb, var(--bg-elevated) 65%, ${senderColor(message.from_email || message.from_name)})`
+                  : senderColor(message.from_email || message.from_name),
               border: avatarAsCheckbox && !isChecked ? '2px solid var(--border)' : 'none',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: 13, fontWeight: 600,
@@ -5000,7 +5015,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
                 <AccountMark accountId={message.account_id} color={message.account_color || '#6366f1'} size={6} />
               )}
               <span style={{
-                fontSize: 13, fontWeight: unreadCount > 0 ? 600 : 400,
+                fontSize: isMobile ? 15 : 13, fontWeight: unreadCount > 0 ? (isMobile ? 700 : 600) : 400,
                 color: unreadCount > 0 ? 'var(--text-primary)' : 'var(--text-secondary)',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1,
               }}>
@@ -5046,7 +5061,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
                   </svg>
                 </button>
               )}
-              <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}><RowTime message={message} /></span>
+              <span style={{ fontSize: 11, color: isMobile ? 'var(--text-secondary)' : 'var(--text-tertiary)' }}><RowTime message={message} /></span>
               {isMobile && !selectionMode && onContextMenu && (
                 <RowMenuButton label={t('message.more')} onOpen={e => onContextMenu(e, message)} />
               )}
@@ -5055,7 +5070,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
           {/* Row 2: subject */}
           <div style={{
             display: 'flex', alignItems: 'center', gap: 4,
-            fontSize: 12, fontWeight: unreadCount > 0 ? 500 : 400,
+            fontSize: isMobile ? 14 : 12, fontWeight: unreadCount > 0 ? (isMobile ? 700 : 500) : 400,
             color: unreadCount > 0 ? 'var(--text-primary)' : 'var(--text-secondary)',
             marginBottom: 2,
           }}>
@@ -5070,7 +5085,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
           {/* Row 3: snippet */}
           {showMessagePreviews && (
             <div style={{
-              fontSize: 12, color: 'var(--text-tertiary)',
+              fontSize: isMobile ? 13 : 12, color: isMobile ? 'var(--text-secondary)' : 'var(--text-tertiary)',
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             }}>
               {message.snippet || ''}
@@ -5117,14 +5132,16 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
                 display: 'flex', alignItems: 'flex-start', gap: 8,
                 padding: '9px 14px 9px 44px',
                 cursor: 'pointer', position: 'relative',
-                background: selectedMessageId === msg.id || lastViewedMessageId === msg.id ? 'var(--accent-glow)' : 'transparent',
+                background: isMobile && !msg.is_read ? MOBILE_UNREAD_BACKGROUND
+                  : selectedMessageId === msg.id || lastViewedMessageId === msg.id ? 'var(--accent-glow)' : 'transparent',
                 borderTop: idx > 0 ? '1px solid var(--border-subtle)' : 'none',
                 transition: 'background 0.1s',
               }}
-              onMouseEnter={e => { if (selectedMessageId !== msg.id) e.currentTarget.style.background = 'var(--bg-tertiary)'; }}
-              onMouseLeave={e => { e.currentTarget.style.background = selectedMessageId === msg.id || lastViewedMessageId === msg.id ? 'var(--accent-glow)' : 'transparent'; }}
+              onMouseEnter={e => { if (!isMobile && selectedMessageId !== msg.id) e.currentTarget.style.background = 'var(--bg-tertiary)'; }}
+              onMouseLeave={isMobile ? undefined : e => { e.currentTarget.style.background = selectedMessageId === msg.id || lastViewedMessageId === msg.id ? 'var(--accent-glow)' : 'transparent'; }}
             >
-              {!msg.is_read && (
+              {isMobile && !msg.is_read && <span className="sr-only">{t('messageList.unread')}</span>}
+              {!isMobile && !msg.is_read && (
                 <div style={{
                   position: 'absolute', left: 28, top: '50%', transform: 'translateY(-50%)',
                   width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)',
@@ -5133,7 +5150,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span style={{
-                    fontSize: 12, fontWeight: msg.is_read ? 400 : 600,
+                    fontSize: 12, fontWeight: msg.is_read ? 400 : (isMobile ? 700 : 600),
                     color: msg.is_read ? 'var(--text-secondary)' : 'var(--text-primary)',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1,
                   }}>
@@ -5170,7 +5187,8 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
 
   // On mobile the row content must be opaque — swipe action panels sit behind it
   // and would show through a transparent background.
-  const bgDefault = isMobile ? 'var(--bg-primary)' : 'transparent';
+  const mobileBg = message.is_read ? 'var(--bg-primary)' : MOBILE_UNREAD_BACKGROUND;
+  const bgDefault = isMobile ? mobileBg : 'transparent';
   const selectedColor = message.account_color || 'var(--accent)';
   const bg = (selected && !selectionMode)
     ? 'var(--accent-glow)'
@@ -5179,9 +5197,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
   // Avatar is interactive (wide layouts, desktop only) — it handles selection entry
   const hasInteractiveAvatar = !isNarrow && !isMobile && !!onAvatarClick;
   // Display the avatar on desktop, and on mobile when opted in (#213). Interactivity
-  // (click-to-select, hover-to-checkbox) stays tied to hasInteractiveAvatar — desktop only —
-  // so on mobile the avatar is a plain, non-interactive sender avatar and the row keeps its
-  // own unread-dot / checkbox layout.
+  // (click-to-select, hover-to-checkbox) stays tied to hasInteractiveAvatar (desktop only).
   const showAvatar = (!isNarrow && !isMobile) || (isMobile && showMobileAvatars && !selectionMode);
   // Show avatar as checkbox when: in selection mode, or hovering over the avatar
   const avatarAsCheckbox = hasInteractiveAvatar && (selectionMode || avatarHovered);
@@ -5224,6 +5240,8 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
   return (
     <div
       data-msgid={message.id}
+      className={isMobile ? 'mobile-inbox-row' : undefined}
+      data-unread={isMobile && !message.is_read ? '' : undefined}
       onMouseEnter={() => !isMobile && setHovered(true)}
       onMouseLeave={() => !isMobile && setHovered(false)}
       style={{
@@ -5245,7 +5263,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
         onDoubleClick={onOpenWindow ? (() => onOpenWindow(message)) : undefined}
         onContextMenu={!isMobile ? (e => onContextMenu(e, message)) : undefined}
         style={{
-          padding: 'var(--layout-row-py, 11px) var(--layout-row-px, 14px)',
+          padding: isMobile ? MOBILE_INBOX_ROW_PADDING : 'var(--layout-row-py, 11px) var(--layout-row-px, 14px)',
           cursor: 'pointer', background: bg, transition: 'background 0.1s',
           position: 'relative',
           willChange: isMobile ? 'transform' : undefined,
@@ -5254,6 +5272,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
             : undefined,
         }}
       >
+      {isMobile && !message.is_read && <span className="sr-only">{t('messageList.unread')}</span>}
       {/* Selected row left accent rail */}
       {selected && !selectionMode && (
         <div style={{
@@ -5262,7 +5281,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
           borderRadius: '0 2px 2px 0',
         }} />
       )}
-      {/* Left indicator: for narrow/mobile layouts show checkbox or unread dot.
+      {/* Left indicator: selection checkbox or desktop unread dot.
           Wide layouts use the avatar area instead (see below). */}
       {(!hasInteractiveAvatar) && (
         selectionMode ? (
@@ -5279,7 +5298,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
             />
           </div>
         ) : (
-          !message.is_read && (
+          !isMobile && !message.is_read && (
             <div className="unread-dot" style={{
               position: 'absolute', left: 3, top: '50%', transform: 'translateY(-50%)',
               width: 7, height: 7, borderRadius: '50%',
@@ -5297,7 +5316,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
         }} />
       )}
 
-      <div style={{ paddingLeft: (!hasInteractiveAvatar && selectionMode) ? 22 : 0, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+      <div style={{ paddingLeft: (!hasInteractiveAvatar && selectionMode) ? 22 : 0, display: 'flex', gap: isMobile ? 12 : 10, alignItems: 'flex-start' }}>
         {/* Sender avatar — desktop always, or opted-in on mobile (#213). Interactive (click-to-select,
             hover-to-checkbox) on desktop only; a plain display avatar on mobile. */}
         {showAvatar && (
@@ -5306,11 +5325,13 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
             onMouseEnter={hasInteractiveAvatar ? () => setAvatarHovered(true) : undefined}
             onMouseLeave={hasInteractiveAvatar ? () => setAvatarHovered(false) : undefined}
             style={{
-              width: 30, height: 30, borderRadius: '50%', flexShrink: 0,
+              width: isMobile ? 38 : 30, height: isMobile ? 38 : 30, borderRadius: '50%', flexShrink: 0,
               position: 'relative', overflow: 'hidden',
               background: avatarAsCheckbox
                 ? (isChecked ? 'var(--accent)' : 'var(--bg-tertiary)')
-                : senderColor(message.from_email || message.from_name),
+                : isMobile
+                  ? `color-mix(in srgb, var(--bg-elevated) 65%, ${senderColor(message.from_email || message.from_name)})`
+                  : senderColor(message.from_email || message.from_name),
               border: avatarAsCheckbox && !isChecked ? '2px solid var(--border)' : 'none',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: 13, fontWeight: 600, color: avatarAsCheckbox ? (isChecked ? 'white' : 'var(--text-tertiary)') : 'white',
@@ -5350,7 +5371,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
               <AccountMark accountId={message.account_id} color={message.account_color || '#6366f1'} size={6} />
             )}
             <span style={{
-              fontSize: 13, fontWeight: message.is_read ? 400 : 600,
+              fontSize: isMobile ? 15 : 13, fontWeight: message.is_read ? 400 : (isMobile ? 700 : 600),
               color: message.is_read ? 'var(--text-secondary)' : 'var(--text-primary)',
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               flex: 1, minWidth: 0,
@@ -5374,7 +5395,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
                 </svg>
               </button>
             )}
-            <span style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
+            <span style={{ fontSize: 11, color: isMobile ? 'var(--text-secondary)' : 'var(--text-tertiary)' }}>
               <RowTime message={message} />
             </span>
             {isMobile && !selectionMode && onContextMenu && (
@@ -5386,7 +5407,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
         {/* Row 2: Subject */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 4,
-          fontSize: 13, fontWeight: message.is_read ? 400 : 500,
+          fontSize: isMobile ? 14 : 13, fontWeight: message.is_read ? 400 : (isMobile ? 700 : 500),
           color: message.is_read ? 'var(--text-secondary)' : 'var(--text-primary)',
           marginBottom: 3,
         }}>
@@ -5403,7 +5424,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
         {showMessagePreviews && (
           <div style={{ display: 'flex', alignItems: 'center' }}>
             <span style={{
-              fontSize: 12, color: 'var(--text-tertiary)',
+              fontSize: isMobile ? 13 : 12, color: isMobile ? 'var(--text-secondary)' : 'var(--text-tertiary)',
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               flex: 1,
             }}>
