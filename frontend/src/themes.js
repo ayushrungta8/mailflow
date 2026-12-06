@@ -199,6 +199,31 @@ export const THEMES = {
     }
   },
 
+  graphite: {
+    label: 'Graphite',
+    description: 'Near-black graphite with neutral grey layers',
+    preview: ['#090909', '#101010', '#898989', '#dedede'],
+    vars: {
+      '--bg-primary': '#090909',
+      '--bg-secondary': '#101010',
+      '--bg-tertiary': '#171717',
+      '--bg-elevated': '#1c1c1c',
+      '--bg-hover': '#222222',
+      '--border': '#353535',
+      '--border-subtle': '#171717',
+      '--text-primary': '#dedede',
+      '--text-secondary': '#b5b5b5',
+      '--text-tertiary': '#969696',
+      '--accent': '#898989',
+      '--accent-text': '#191919',
+      '--accent-dim': '#292929',
+      '--accent-glow': 'rgba(137,137,137,0.12)',
+      '--green': '#c8c8c8',
+      '--red': '#a6a6a6',
+      '--amber': '#969696',
+    }
+  },
+
   tokyo_night: {
     label: 'Tokyo Night',
     description: 'City lights after dark',
@@ -695,7 +720,8 @@ function hashIndex(str) {
 
 export function senderColor(email) {
   const key = (email || '').toLowerCase().trim();
-  return SENDER_PALETTE[key ? hashIndex(key) : 0];
+  const color = SENDER_PALETTE[key ? hashIndex(key) : 0];
+  return `var(--sender-avatar-color, ${color})`;
 }
 
 // ── Custom CSS injection ───────────────────────────────────────────────────────
