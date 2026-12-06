@@ -3040,9 +3040,9 @@ function MailboxList() {
       {/* ── Mobile header ───────────────────────────────────────────────── */}
       {isMobile && (
         <div style={{
-          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px', position: 'relative', zIndex: 3,
-          paddingTop: 'calc(var(--sat) + 10px)',
-          paddingBottom: 'calc(8px - var(--sat-trim))', paddingLeft: 16, paddingRight: 16,
+          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 6px', position: 'relative', zIndex: 3,
+          paddingTop: 'calc(var(--sat) + 6px)',
+          paddingBottom: 'calc(10px - var(--sat-trim))', paddingLeft: 16, paddingRight: 16,
           background: 'var(--bg-primary)', flexShrink: 0,
         }}>
           {/* Hamburger */}
@@ -3061,9 +3061,48 @@ function MailboxList() {
             </svg>
           </button>
 
-          <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <img src={`${import.meta.env?.BASE_URL ?? '/'}icon-192.png`} alt="" width={24} height={24} />
-            <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>Mail<span style={{ color: 'var(--accent)' }}>Flow</span></span>
+          <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+            <div style={{
+              position: 'absolute', left: 14, top: '50%',
+              transform: 'translateY(-50%)', color: 'var(--text-tertiary)',
+              pointerEvents: 'none',
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+            </div>
+            <input
+              ref={searchInputRef}
+              type="text"
+              aria-label={t('messageList.search')}
+              placeholder={t('messageList.search')}
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              style={{
+                width: '100%', minHeight: 44, padding: '8px 36px 8px 36px',
+                background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
+                borderRadius: 14, color: 'var(--text-primary)', fontSize: 16,
+                outline: 'none', boxSizing: 'border-box',
+              }}
+              onFocus={e => e.target.style.borderColor = 'var(--accent)'}
+              onBlur={e => e.target.style.borderColor = 'var(--border)'}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label={t('messageList.clearSearch')}
+                onClick={() => { setSearchQuery(''); searchInputRef.current?.focus(); }}
+                style={{
+                  position: 'absolute', right: 0, top: 0, bottom: 0, width: 36,
+                  background: 'none', border: 'none', color: 'var(--text-tertiary)',
+                  cursor: 'pointer', padding: 0, display: 'grid', placeItems: 'center',
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            )}
           </div>
 
           {selectionMode ? (
@@ -3076,7 +3115,7 @@ function MailboxList() {
               onBlur={event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
               }}>
-              <summary style={{ ...mobileInboxAction, display: 'flex', alignItems: 'center', listStyle: 'none' }}>More</summary>
+              <summary style={{ ...mobileInboxAction, display: 'flex', alignItems: 'center', listStyle: 'none' }}>{t('message.more')}</summary>
               <div style={{ position: 'absolute', right: 0, top: '100%', minWidth: 168, padding: 4,
                 background: 'var(--bg-secondary)', border: '1px solid var(--border-subtle)',
                 boxShadow: 'var(--shadow-drawer)', borderRadius: 10 }}>
@@ -3100,9 +3139,9 @@ function MailboxList() {
             </details>
           )}
           {/* Folder / account title + unread count */}
-          <div style={{ flex: '0 0 100%', minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, paddingTop: 8, overflow: 'hidden' }}>
+          <div style={{ flex: '0 0 100%', minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
             <h2 style={{
-              margin: 0, fontSize: 26, fontWeight: 700,
+              margin: 0, fontSize: 21, fontWeight: 700,
               color: 'var(--text-primary)', overflow: 'hidden',
               textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               minWidth: 0,
@@ -3120,7 +3159,6 @@ function MailboxList() {
               </span>
             )}
           </div>
-
         </div>
       )}
 
@@ -3530,52 +3568,6 @@ function MailboxList() {
           )}
         </div>
       </div>}
-
-      {/* Mobile search bar (rendered outside the scrollable list so it stays pinned) */}
-      {isMobile && (
-        <div style={{ padding: '6px 16px 14px', flexShrink: 0 }}>
-          <div style={{ position: 'relative' }}>
-            <div style={{
-              position: 'absolute', left: 14, top: '50%',
-              transform: 'translateY(-50%)', color: 'var(--text-tertiary)',
-              pointerEvents: 'none',
-            }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-              </svg>
-            </div>
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder={t('messageList.search')}
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              style={{
-                width: '100%', minHeight: 44, padding: '8px 36px 8px 36px',
-                background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
-                borderRadius: 12, color: 'var(--text-primary)', fontSize: 16,
-                outline: 'none', boxSizing: 'border-box',
-              }}
-              onFocus={e => e.target.style.borderColor = 'var(--accent)'}
-              onBlur={e => e.target.style.borderColor = 'var(--border)'}
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                style={{
-                  position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)',
-                  background: 'none', border: 'none', color: 'var(--text-tertiary)',
-                  cursor: 'pointer', padding: 2, display: 'flex',
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-                </svg>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {searchQuery.trim() && displayMessages.length > 0 && (
         <div style={{
