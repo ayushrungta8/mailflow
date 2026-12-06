@@ -116,14 +116,6 @@ body, #root {
   to   { transform: rotate(360deg); }
 }
 
-/* Unread indicator pulse */
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.7; transform: scale(1.15); }
-}
-
-.unread-dot { animation: pulse-dot 2s ease-in-out infinite; }
-
 /* Prevent iOS long-press from triggering the native "Copy | Look Up | Translate"
    callout on sidebar interactive rows. Stylesheet rules are more reliably honoured
    by WebKit than the equivalent inline styles. */
