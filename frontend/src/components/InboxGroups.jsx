@@ -121,26 +121,31 @@ function GroupLists({ userId, renderFolders }) {
             return !sender || unread > 0 || pins.includes(folder) || selected === folder;
           });
       return <section key={accountId} style={{ margin: '5px 0', borderTop: '1px solid var(--border-subtle)', paddingTop: 4 }}>
-        <button type="button" aria-expanded={open} aria-current={inboxSelected ? 'page' : undefined} onClick={() => {
-          setExpanded(current => ({ ...current, [accountId]: !open || !inboxSelected }));
-          if (!inboxSelected) {
+        <div style={{
+          display: 'flex', borderRadius: 6,
+          background: inboxSelected ? 'var(--bg-tertiary)' : 'transparent',
+        }}>
+          <button type="button" aria-current={inboxSelected ? 'page' : undefined} onClick={() => {
             const store = useStore.getState();
-            store.setSearchQuery('');
-            store.setSelectedAccount(accountId, 'INBOX');
+            if (!inboxSelected) {
+              store.setSearchQuery('');
+              store.setSelectedAccount(accountId, 'INBOX');
+            }
             store.setMobileSidebarOpen(false);
-          }
-        }} style={{ ...buttonStyle, width: '100%', fontWeight: 600,
-          background: inboxSelected ? 'var(--bg-tertiary)' : 'transparent' }}>
-          <span style={{ display: 'inline-flex', gap: 9, alignItems: 'center' }}><img src={`/mail-provider-icons/${sender ? 'gmail' : 'zoho'}.png`} alt=""
-              width="17" height="17" style={{ objectFit: 'contain', flexShrink: 0 }} />{title}</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-          {groups.some(group => group.accountId === accountId) && <UnreadBadge count={totalUnread} />}
-          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-            strokeWidth="1.5" style={{ transform: open ? 'rotate(90deg)' : undefined, color: 'var(--text-tertiary)' }}>
-            <path d="m6 3 5 5-5 5" />
-          </svg>
-          </span>
-        </button>
+          }} style={{ ...buttonStyle, flex: 1, minWidth: 0, fontWeight: 600, paddingRight: 0 }}>
+            <span style={{ display: 'inline-flex', gap: 9, alignItems: 'center' }}><img src={`/mail-provider-icons/${sender ? 'gmail' : 'zoho'}.png`} alt=""
+                width="17" height="17" style={{ objectFit: 'contain', flexShrink: 0 }} />{title}</span>
+            {groups.some(group => group.accountId === accountId) && <UnreadBadge count={totalUnread} />}
+          </button>
+          <button type="button" aria-label={`${title} groups`} aria-expanded={open}
+            onClick={() => setExpanded(current => ({ ...current, [accountId]: !current[accountId] }))}
+            style={{ ...buttonStyle, flexShrink: 0, width: 40, justifyContent: 'center', padding: 0 }}>
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+              strokeWidth="1.5" style={{ transform: open ? 'rotate(90deg)' : undefined, color: 'var(--text-tertiary)' }}>
+              <path d="m6 3 5 5-5 5" />
+            </svg>
+          </button>
+        </div>
         {open && <>
           {sender && <input type="search" aria-label="Find a Gmail sender" placeholder="Find a sender"
             value={search} onChange={event => setSearch(event.target.value)}
