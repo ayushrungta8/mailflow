@@ -57,34 +57,17 @@ git remote set-url --push upstream DISABLED
 git config remote.pushDefault origin
 ```
 
-## Weekly rebase onto upstream main
+## Stable upstream releases
 
-1. Start with a clean working tree. Fetch both remotes, catch up to the published custom branch, and record its current tip for the push lease.
+The **Rebase and release MailFlow when upstream ships** task runs daily under
+T3 Code → Settings → Scheduled tasks → MailFlow. It checks the latest stable
+release of `maathimself/mailflow` and replays the fork-only commits from
+`mailflow-custom` onto that tag in an isolated checkout when a release is due.
 
-   ```sh
-   git fetch --prune upstream &&
-     git fetch --prune origin &&
-     git switch mailflow-custom &&
-     git merge --ff-only origin/mailflow-custom &&
-     published_tip=$(git rev-parse origin/mailflow-custom) &&
-     before_rebase=$(git rev-parse HEAD) &&
-     old_base=$(git merge-base "$before_rebase" upstream/main) &&
-     git rebase upstream/main
-   ```
-
-   Resolve conflicts and run `git rebase --continue`, or use `git rebase --abort` to return to the previous state.
-
-2. Check the replayed changes and run the verification above.
-
-   ```sh
-   git range-diff "$old_base..$before_rebase" upstream/main..HEAD
-   git diff --check upstream/main..HEAD
-   ```
-
-3. After checks pass, push the rebased branch to the fork. Use the same shell so the explicit lease checks the exact remote tip you started from. If Git rejects the lease, fetch and inspect the new remote commits before trying again.
-
-   ```sh
-   git push --force-with-lease="refs/heads/mailflow-custom:${published_tip:?record the published tip first}" origin HEAD:refs/heads/mailflow-custom
-   ```
-
-The initial published branch preserves the verified v4.5.1 reconstruction. The first weekly rebase moves it to the then-current upstream main.
+The fork's `fork-release.yml` workflow tests the candidate and builds a Linux
+x86-64 Docker image archive and source archive. The task verifies the full
+source SHA and checksums, updates `mailflow-custom` with an explicit push
+lease, and publishes the artifacts together under `ayush-vX.Y.Z-fork.1`.
+Upstream release notes can identify migrations to review before deploying.
+Deployment is a separate step and uses the production host's existing private
+runtime configuration.
