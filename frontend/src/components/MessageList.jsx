@@ -5034,9 +5034,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
               position: 'relative', overflow: 'hidden',
               background: avatarAsCheckbox
                 ? (isChecked ? 'var(--accent)' : 'var(--bg-tertiary)')
-                : isMobile
-                  ? `color-mix(in srgb, var(--bg-elevated) 65%, ${senderColor(message.from_email || message.from_name)})`
-                  : senderColor(message.from_email || message.from_name),
+                : senderColor(message.from_email || message.from_name),
               border: avatarAsCheckbox && !isChecked ? '2px solid var(--border)' : 'none',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: 13, fontWeight: 600,
@@ -5365,9 +5363,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
               position: 'relative', overflow: 'hidden',
               background: avatarAsCheckbox
                 ? (isChecked ? 'var(--accent)' : 'var(--bg-tertiary)')
-                : isMobile
-                  ? `color-mix(in srgb, var(--bg-elevated) 65%, ${senderColor(message.from_email || message.from_name)})`
-                  : senderColor(message.from_email || message.from_name),
+                : senderColor(message.from_email || message.from_name),
               border: avatarAsCheckbox && !isChecked ? '2px solid var(--border)' : 'none',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: 13, fontWeight: 600, color: avatarAsCheckbox ? (isChecked ? 'white' : 'var(--text-tertiary)') : 'white',
