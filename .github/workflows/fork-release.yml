@@ -1,0 +1,102 @@
+name: Package MailFlow fork release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full fork commit SHA
+        required: true
+        type: string
+      release_version:
+        description: Upstream SemVer plus fork revision
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mailflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Verify source and version
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          VERSION: ${{ inputs.release_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-fork\.[1-9][0-9]*$ ]]
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
+      - name: Verify frontend
+        working-directory: frontend
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci
+          npm run lint
+          npm test -- --test-concurrency=2
+          npm run build
+      - name: Verify backend
+        working-directory: backend
+        env:
+          MAILFLOW_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/mailflow_test
+        run: |
+          npm ci
+          npm run lint
+          npm run lint:plugins
+          npm test -- --maxWorkers=2 --testTimeout=15000
+      - name: Build and export Linux x86-64 images
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/mailflow-release"
+          mkdir "$output"
+          backend="mailflow-fork-backend:$VERSION"
+          frontend="mailflow-fork-frontend:$VERSION"
+          docker build --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --build-arg "BUILD_SHA=$SOURCE_SHA" --build-arg "APP_VERSION=$VERSION" \
+            -f backend/Dockerfile -t "$backend" .
+          docker build --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --build-arg "VITE_BUILD_SHA=$SOURCE_SHA" -f frontend/Dockerfile -t "$frontend" .
+          test "$(docker run --rm --entrypoint node "$backend" -p 'require("./build-meta.json").version')" = "$VERSION"
+          docker run --rm --entrypoint sh "$frontend" -c 'test -s /srv/index.html'
+          docker save "$backend" "$frontend" | gzip > "$output/MailFlow-$VERSION-linux-x64-images.tar.gz"
+          git archive --format=tar.gz --prefix="mailflow-$VERSION/" -o "$output/MailFlow-$VERSION-source.tar.gz" "$SOURCE_SHA"
+          git rev-parse HEAD > "$output/SOURCE_COMMIT"
+          cd "$output"
+          sha256sum ./*.tar.gz SOURCE_COMMIT > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mailflow-${{ inputs.release_version }}-${{ inputs.source_sha }}
+          path: ${{ runner.temp }}/mailflow-release/
+          if-no-files-found: error
