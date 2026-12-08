@@ -776,7 +776,6 @@ body, #root {
 }
 
 :root[data-mailflow-theme="graphite"] {
-  --sender-avatar-color: #272727;
   --compose-bg: #252525;
   --compose-text: var(--text-primary);
 }

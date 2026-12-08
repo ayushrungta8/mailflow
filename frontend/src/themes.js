@@ -695,14 +695,14 @@ function buildFaviconSvg(accent, count = 0) {
 
 const SENDER_PALETTE = [
   '#dc2626', // red
-  '#ea580c', // orange
-  '#d97706', // amber
-  '#65a30d', // lime
-  '#16a34a', // green
-  '#059669', // emerald
-  '#0d9488', // teal
-  '#0891b2', // cyan
-  '#0284c7', // sky
+  '#c2410c', // orange
+  '#a16207', // amber
+  '#4d7c0f', // lime
+  '#15803d', // green
+  '#047857', // emerald
+  '#0f766e', // teal
+  '#0e7490', // cyan
+  '#0369a1', // sky
   '#2563eb', // blue
   '#4f46e5', // indigo
   '#7c3aed', // violet
