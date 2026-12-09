@@ -23,7 +23,7 @@ describe.skipIf(!process.env.MAILFLOW_TEST_DATABASE_URL)('list sort PostgreSQL',
     await database.query(`
       CREATE TEMP TABLE email_accounts (id uuid, user_id text, enabled boolean,
         include_in_unified_inbox boolean, name text, email_address text, color text,
-        folder_mappings jsonb);
+        folder_mappings jsonb, imap_host text);
       CREATE TEMP TABLE folders (account_id uuid, path text, name text, delimiter text,
         special_use text, total_count integer DEFAULT 0, unread_count integer DEFAULT 0);
       CREATE TEMP TABLE messages (id uuid PRIMARY KEY, account_id uuid, folder text,
@@ -51,7 +51,7 @@ describe.skipIf(!process.env.MAILFLOW_TEST_DATABASE_URL)('list sort PostgreSQL',
   beforeEach(async () => {
     await database.query('TRUNCATE messages, folders, email_accounts, contacts');
     await database.query(
-      "INSERT INTO email_accounts VALUES ($1,'owner',true,true,'Work','me@example.com','#123456',NULL)",
+      "INSERT INTO email_accounts VALUES ($1,'owner',true,true,'Work','me@example.com','#123456',NULL,'imap.example.com')",
       [account],
     );
     await database.query("INSERT INTO folders(account_id,path,name,total_count) VALUES ($1,'INBOX','INBOX',100)", [account]);
