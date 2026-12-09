@@ -165,7 +165,7 @@ describe('MessageList — the Snoozed view with conversations on', () => {
     const sender = [...container.querySelector('[data-msgid="sz-a"]').querySelectorAll('*')]
       .find(el => el.children.length === 0 && el.textContent === 'Sender');
     assert.ok(sender, 'the sender is shown');
-    assert.equal(sender.style.fontWeight, '600', 'and shown unread');
+    assert.equal(sender.style.fontWeight, '700', 'and shown unread');
   });
 });
 
