@@ -22,7 +22,7 @@ describe.skipIf(!process.env.MAILFLOW_TEST_DATABASE_URL)('all-accounts Snoozed v
     await database.query(`
       CREATE TEMP TABLE email_accounts (id uuid, user_id text, enabled boolean,
         include_in_unified_inbox boolean, name text, email_address text, color text,
-        folder_mappings jsonb);
+        folder_mappings jsonb, imap_host text);
       CREATE TEMP TABLE folders (account_id uuid, path text, name text, delimiter text,
         special_use text, total_count integer DEFAULT 0, unread_count integer DEFAULT 0);
       CREATE TEMP TABLE messages (id uuid PRIMARY KEY, account_id uuid, folder text,
@@ -46,8 +46,8 @@ describe.skipIf(!process.env.MAILFLOW_TEST_DATABASE_URL)('all-accounts Snoozed v
     // The view takes in every enabled account, the one left out of All Inboxes too.
     await database.query(
       `INSERT INTO email_accounts VALUES
-        ($1,'owner',true,true,'Plain','plain@example.com','#111111',NULL),
-        ($2,'owner',true,false,'Prefixed','prefixed@example.com','#222222',NULL)`,
+        ($1,'owner',true,true,'Plain','plain@example.com','#111111',NULL,'imap.example.com'),
+        ($2,'owner',true,false,'Prefixed','prefixed@example.com','#222222',NULL,'imap.example.com')`,
       [plain, prefixed],
     );
     // Snoozed is a folder of that name on one server and INBOX.Snoozed on the other. The plain
