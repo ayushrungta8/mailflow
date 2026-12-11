@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "Uložená pošta",
+    "offline": "Bez připojení",
+    "noSaved": "V tomto zařízení není uložena žádná pošta.",
+    "noBody": "Obsah této zprávy není v tomto zařízení uložen.",
+    "noText": "Tato zpráva neobsahuje žádný text."
+  },
   "common": {
     "cancel": "Zrušit",
     "save": "Uložit",

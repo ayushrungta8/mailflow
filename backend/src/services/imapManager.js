@@ -31,7 +31,7 @@ import { mimeToExtension, standardImageType, rasterImageTypeOfName, sniffImageTy
 import { truncateFilename } from '../utils/contentDisposition.js';
 import { BLOCK, WARN } from './attachmentExtensions.js';
 import { randomBytes, randomUUID } from 'crypto';
-import { PROVIDERS, providerProfile } from './providers.js';
+import { PROVIDERS, providerProfile, syncsMessageBodies } from './providers.js';
 export { PROVIDERS, providerProfile };
 
 
@@ -1552,7 +1552,7 @@ export async function insertCopiedSibling(accountId, uid, fromFolder, toFolder, 
       account_id, uid, folder, message_id, subject,
       from_name, from_email, to_addresses, cc_addresses,
       reply_to, in_reply_to, date, snippet, is_read, is_starred,
-      has_attachments, flags, body_html, body_text, attachments,
+      has_attachments, flags, body_html, body_text, body_synced_at, attachments,
       thread_references, thread_id, is_bulk,
       read_changed_at, star_changed_at, spam_score_sa, spam_score_ml,
       spam_verdict, spam_analyzed_at, spam_details, spam_user_override,
@@ -1563,7 +1563,7 @@ export async function insertCopiedSibling(accountId, uid, fromFolder, toFolder, 
       account_id, $4, $5, message_id, subject,
       from_name, from_email, to_addresses, cc_addresses,
       reply_to, in_reply_to, date, snippet, is_read, is_starred,
-      has_attachments, flags, body_html, body_text, attachments,
+      has_attachments, flags, body_html, body_text, body_synced_at, attachments,
       thread_references, thread_id, is_bulk,
       read_changed_at, star_changed_at, spam_score_sa, spam_score_ml,
       spam_verdict, spam_analyzed_at, spam_details, spam_user_override,
@@ -5516,7 +5516,7 @@ export class ImapManager {
           // Only do this for small batches (periodic new mail, not initial bulk sync),
           // and let provider profiles cap or disable the work when BODY[] is sensitive.
           const prefetchProfile = providerProfile(account);
-          if (newMessages.length <= 5 && prefetchProfile.prefetchNewBodies !== false) {
+          if (newMessages.length <= 5 && prefetchProfile.prefetchNewBodies !== false && !syncsMessageBodies(account)) {
             const warmLimit = Math.max(1, Number(prefetchProfile.prefetchNewBodiesLimit) || newMessages.length);
             const msgsToCache = newMessages.slice(-warmLimit);
             setImmediate(() => {
@@ -6268,7 +6268,7 @@ export class ImapManager {
   // Processes most-recent messages first so the most useful results are indexed quickly.
   async startSnippetIndexer(account) {
     const cfg = providerProfile(account);
-    if (!cfg.snippetIndex) return;
+    if (!cfg.snippetIndex || syncsMessageBodies(account)) return;
 
     if (this.snippetIndexerRunning.has(account.id)) return;
     // Honor the HOST-level circuit breaker for every caller (scheduler, post-connect, post-sync):
@@ -6977,7 +6977,7 @@ export class ImapManager {
     const accountResult = await query('SELECT * FROM email_accounts WHERE id = $1', [accountId]);
     if (!accountResult.rows.length) return;
     const account = accountResult.rows[0];
-    if (!providerProfile(account).snippetIndex) return;
+    if (!providerProfile(account).snippetIndex || syncsMessageBodies(account)) return;
 
     const uncachedResult = await query(
       `SELECT id, uid, folder FROM messages
@@ -7083,7 +7083,7 @@ export class ImapManager {
   // timeout, half-open TCP, etc.) so a single click is enough in all common cases.
   // `background`: a prefetch nobody is waiting on, which leaves the pool's last idle session to
   // the user (see acquirePooledClient).
-  async fetchMessageBody(account, uid, folder, { background = false } = {}) {
+  async fetchMessageBody(account, uid, folder, { background = false, requireComplete = false } = {}) {
     // While the provider is refusing secondary logins, a body click can only succeed over a
     // session that already exists. If the pool holds an idle client, use it (no new LOGIN);
     // otherwise fail fast with a typed error the route turns into a clear 503, instead of
@@ -7238,6 +7238,9 @@ export class ImapManager {
             // fetches the whole body (a dropped socket).
             if (fetchable.some(p => !prefetched.has(p.part))) throw err;
           }
+        }
+        if (requireComplete && fetchable.some(part => !prefetched.has(part.part))) {
+          throw new Error('IMAP did not return every message text part');
         }
 
         for (const part of results.textParts) {

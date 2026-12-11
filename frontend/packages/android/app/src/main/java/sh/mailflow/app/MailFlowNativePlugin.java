@@ -46,6 +46,7 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONException;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 @CapacitorPlugin(
@@ -160,6 +161,7 @@ public class MailFlowNativePlugin extends Plugin {
     @PluginMethod
     public void resetHost(PluginCall call) {
         getPrefs(getContext()).edit().remove(PREF_HOST).apply();
+        MailFlowOfflineMail.get(getContext()).clear();
         MailFlowClientCertificate.clear(getContext());
         getActivity().runOnUiThread(() -> {
             WebView.clearClientCertPreferences(null);
@@ -169,6 +171,30 @@ public class MailFlowNativePlugin extends Plugin {
             getBridge().getWebView().loadUrl(getBridge().getLocalUrl() + SETUP_PATH);
         });
         call.resolve();
+    }
+
+    @PluginMethod
+    public void readSavedMail(PluginCall call) {
+        getBridge().getWebView().post(() -> {
+            String url = getBridge().getWebView().getUrl();
+            if (!NativeSecurity.isSameOrigin(getBridge().getLocalUrl(), url)
+                || !"/host-unavailable.html".equals(Uri.parse(url).getPath())) {
+                call.reject("Saved mail is only available on the local offline page");
+                return;
+            }
+            getBridge().execute(() -> {
+                try {
+                    String id = call.getString("id");
+                    int offset = Math.max(0, call.getInt("offset", 0));
+                    JSONArray records = MailFlowOfflineMail.get(getContext()).read(getContext(), id, offset);
+                    JSObject result = new JSObject();
+                    result.put("records", records);
+                    call.resolve(result);
+                } catch (Exception error) {
+                    call.reject("Could not read saved mail");
+                }
+            });
+        });
     }
 
     @PluginMethod
@@ -546,6 +572,8 @@ public class MailFlowNativePlugin extends Plugin {
             + "var call=function(method,args,fallback){var p=plugin();if(!p||typeof p[method]!=='function')return Promise.resolve(fallback||null);return p[method](args||{}).catch(function(){return fallback||null;});};"
             + "window.mailflowNative=window.mailflowNative||{};"
             + "window.mailflowNative.platform='android';"
+            + "window.mailflowNative.savedMail={save:function(owner,records){return nativeCall('saveOfflineMail',{owner:owner,records:records});},clear:function(){return nativeCall('clearOfflineMail');},read:function(id){return nativeCall('readOfflineMail',{id:id});}};"
+            + "window.dispatchEvent(new Event('mailflow:saved-mail-ready'));"
             + "window.mailflowNative.openOidcLogout=function(url){return nativeCall('openOidcLogout',{url:url},{handled:false});};"
             + "window.mailflowNative.updates=window.mailflowNative.updates||{};"
             + "window.mailflowNative.updates.check=function(verbose){return call('checkForUpdates',{verbose:!!verbose});};"
@@ -1289,6 +1317,27 @@ public class MailFlowNativePlugin extends Plugin {
     }
 
     static JSObject handleNativeBridgeRequest(Context context, String method, JSONObject args) throws JSONException {
+        if ("saveOfflineMail".equals(method)) {
+            JSONArray records = args == null ? null : args.optJSONArray("records");
+            if (records != null) {
+                try {
+                    MailFlowOfflineMail.get(context).save(context, MailFlowOfflineMail.scope(context), args.optString("owner"), records, null, null);
+                } catch (Exception ignored) { /* Keep the previous offline copy. */ }
+            }
+            return new JSObject();
+        }
+        if ("clearOfflineMail".equals(method)) {
+            MailFlowOfflineMail.get(context).clear();
+            return new JSObject();
+        }
+        if ("readOfflineMail".equals(method)) {
+            JSObject result = new JSObject();
+            try {
+                String id = args == null || args.isNull("id") ? null : args.optString("id", null);
+                result.put("records", MailFlowOfflineMail.get(context).read(context, id, 0));
+            } catch (Exception ignored) { /* Saved mail is optional. */ }
+            return result;
+        }
         if ("showNewMail".equals(method)) {
             JSONObject notification = args == null ? new JSONObject() : args;
             JSONObject messageObject = notification.optJSONObject("message");

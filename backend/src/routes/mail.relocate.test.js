@@ -26,6 +26,9 @@ const RELOCATE_EXCLUDED = new Set([
   // Snippet indexer bookkeeping, also never carried. Resetting it costs at most one more
   // snippet fetch for a moved row that has none.
   'snippet_attempted_at',
+  // Body sync leases and priority belong to the old row. The new UID gets a fresh claim.
+  'body_sync_after',
+  'body_sync_requested_at',
 ]);
 
 const TABLE_CONSTRAINT = /^(constraint|primary|unique|check|foreign|exclude)$/i;

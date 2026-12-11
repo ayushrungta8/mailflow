@@ -33,6 +33,7 @@ import { openScheduledView } from '../utils/scheduledCompose.js';
 import { openSentMessage } from '../utils/openSentMessage.js';
 import { descaleCss } from '../utils/uiScaleCss.js';
 import { prefetchedOr } from '../utils/bootPrefetch.js';
+import { cacheOfflineSnapshot } from '../utils/offlineMail.js';
 
 // Opens the Scheduled view at one message, highlighted (a notification link or a toast's Open).
 function openScheduledMessage(id) {
@@ -58,6 +59,29 @@ const ACCOUNTS_RETRY_MS = [2000, 5000, 15000, 30000, 60000];
 
 export default function MailApp() {
   const { t } = useTranslation();
+  useEffect(() => {
+    let refreshing = false;
+    let cancelled = false;
+    let revision;
+    const refreshSavedMail = async () => {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
+      try {
+        const snapshot = await api.getOfflineInbox(revision);
+        if (!cancelled) await cacheOfflineSnapshot(snapshot);
+        revision = snapshot.revision;
+      } catch { /* Keep the saved inbox during a failed refresh. */ }
+      finally { refreshing = false; }
+    };
+    refreshSavedMail();
+    const timer = setInterval(refreshSavedMail, 60_000);
+    document.addEventListener('visibilitychange', refreshSavedMail);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshSavedMail);
+    };
+  }, []);
   const {
     setAccounts, setUnreadCounts, showAdmin,
     setShowAdmin, setAdminTab, composing, composeSession, sidebarCollapsed, layout,

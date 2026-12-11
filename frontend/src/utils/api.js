@@ -1,4 +1,5 @@
 import { orderedRead } from './readOrder.js';
+import { cacheOfflineMail, offlineOwner, setOfflineOwner } from './offlineMail.js';
 
 const BASE = '/api';
 
@@ -141,11 +142,16 @@ function getMessageBody(id, remoteImages = false, { original = false } = {}) {
   const existing = messageBodyRequests.get(key);
   if (existing) return existing;
   const params = [remoteImages && 'remoteImages=1', original && 'original=1'].filter(Boolean).join('&');
+  const owner = offlineOwner();
   const load = () => request('GET', `/mail/messages/${id}/body${params ? `?${params}` : ''}`);
   // A click during a hover prefetch of the same body waits for it, and takes the body when it
   // brings one; when the server declined it or it failed, the click fetches as always.
   const prefetching = prefetchRequests.get(key);
   const promise = (prefetching ? prefetching.then(r => r.body ?? load(), load) : load())
+    .then(body => {
+      if (!remoteImages && !original) cacheOfflineMail(owner, [{ id }], body).catch(() => {});
+      return body;
+    })
     .finally(() => messageBodyRequests.delete(key));
   messageBodyRequests.set(key, promise);
   return promise;
@@ -158,6 +164,7 @@ function getMessageBody(id, remoteImages = false, { original = false } = {}) {
 // body already under way.
 function prefetchMessageBody(id) {
   const key = `${id}:blocked`;
+  const owner = offlineOwner();
   const viewing = messageBodyRequests.get(key);
   if (viewing) return viewing.then(body => ({ body }));
   const existing = prefetchRequests.get(key);
@@ -166,7 +173,9 @@ function prefetchMessageBody(id) {
     .then(async (res) => {
       if (res.status === 204) return { body: null, hint: res.headers.get('X-Prefetch') || '' };
       if (!res.ok) throw Object.assign(new Error('Prefetch failed'), { status: res.status });
-      return { body: await res.json() };
+      const body = await res.json();
+      cacheOfflineMail(owner, [{ id }], body).catch(() => {});
+      return { body };
     })
     .finally(() => prefetchRequests.delete(key));
   prefetchRequests.set(key, promise);
@@ -209,6 +218,7 @@ export const api = {
   // A push subscription outlives the session, so sign-out ends this browser's and names
   // its endpoint for the server to delete.
   logout: async () => {
+    setOfflineOwner(null);
     const pushEndpoint = await endPushSubscription();
     return request('POST', '/auth/logout', pushEndpoint ? { pushEndpoint } : undefined);
   },
@@ -400,9 +410,14 @@ export const api = {
   deleteAlias: (accountId, aliasId) => request('DELETE', `/accounts/${accountId}/aliases/${aliasId}`),
 
   // Mail
+  getOfflineInbox: revision => request('GET', `/mail/offline-inbox${revision ? `?since=${encodeURIComponent(revision)}` : ''}`),
   getMessages: (params) => {
     const qs = new URLSearchParams(params).toString();
-    return request('GET', `/mail/messages?${qs}`);
+    const owner = offlineOwner();
+    return request('GET', `/mail/messages?${qs}`).then(data => {
+      cacheOfflineMail(owner, data?.messages).catch(() => {});
+      return data;
+    });
   },
   getMessage: (id) => request('GET', `/mail/messages/${id}`),
   // Resolve a deep-link reference (stable Message-ID header, or a legacy UUID) to the
@@ -424,7 +439,11 @@ export const api = {
     const qs = new URLSearchParams({ id: threadId });
     if (folder) qs.set('folder', folder);
     if (unified) qs.set('unified', 'true');
-    return request('GET', `/mail/thread?${qs}`);
+    const owner = offlineOwner();
+    return request('GET', `/mail/thread?${qs}`).then(data => {
+      cacheOfflineMail(owner, data?.messages).catch(() => {});
+      return data;
+    });
   },
   // Per message, in the order the user acted (utils/readOrder.js). `since`, from reserveReadIntent,
   // leaves out the messages acted on after it was taken.

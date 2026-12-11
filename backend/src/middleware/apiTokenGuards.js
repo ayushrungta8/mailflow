@@ -3,7 +3,7 @@ import { draftMessageSql, folderRoles, resolveArchiveFolder } from '../utils/mai
 import { providerProfile } from '../services/imapManager.js';
 import { isValidFolderName, areValidUUIDs, gatherSnoozeConversation } from '../routes/mail.js';
 import { isUuid } from '../utils/uuid.js';
-import { isProtectedDestination, PROTECTED_DESTINATION_ERROR } from '../services/apiTokenDestinations.js';
+import { isAllMailDestination, isProtectedDestination, PROTECTED_DESTINATION_ERROR } from '../services/apiTokenDestinations.js';
 
 // Checks on an API token request that need its body, so they run once it has been parsed, after
 // the screen-lock gate and before the routers (#617). The allowlist entry names its guard. A
@@ -24,7 +24,7 @@ export async function apiTokenGuards(req, res, next) {
 }
 
 const DRAFT_SOURCE_ERROR = 'API tokens cannot move or archive drafts';
-export const ALL_MAIL_ARCHIVE_ERROR = "API tokens cannot archive into Gmail's All Mail, where the mail drops out of MailFlow. "
+export const ALL_MAIL_ARCHIVE_ERROR = "API tokens cannot archive into Gmail's system All Mail folder. "
   + "Create a Gmail label named Archive, or choose an archive folder in the account's settings.";
 export const PROTECTED_ARCHIVE_ERROR = 'API tokens cannot archive into Trash, Junk, Drafts, Snoozed or folders MailFlow does not sync: '
   + "check the account's archive folder setting.";
@@ -36,8 +36,7 @@ const acceptedIds = ids => Array.isArray(ids) && ids.length >= 1 && ids.length <
 
 // The accounts the user's messages among `ids` are in, and whether any of those messages is a
 // draft, by the definition the conversation view uses to keep drafts out of conversation actions.
-// Sweeping a conversation would otherwise carry the user's unsent reply out of Drafts, and on
-// Gmail an archive into All Mail deletes MailFlow's rows.
+// Sweeping a conversation would otherwise carry the user's unsent reply out of Drafts.
 async function sourceAccounts(userId, ids) {
   const { rows } = await query(
     `SELECT a.id, a.imap_host, a.oauth_provider, a.folder_mappings, bool_or(${draftMessageSql('m')}) AS has_draft
@@ -52,8 +51,7 @@ async function sourceAccounts(userId, ids) {
 // An archive goes to the folder resolveArchiveFolder picks for each account, as in the route, and
 // that folder is held to the same rules as a move's destination: an archive mapping can point
 // anywhere, Trash or Junk included. On Gmail without an archive label or mapping, it is All Mail:
-// Gmail only drops the Inbox label, but MailFlow does not sync All Mail, so the mail leaves every
-// view and only Gmail can bring it back. The archive button still does that; a token may not.
+// Gmail only drops the Inbox label. The interactive archive button can do that; a token may not.
 async function bulkArchive(req) {
   const { ids } = req.body ?? {};
   if (!acceptedIds(ids)) return null;
@@ -64,8 +62,9 @@ async function bulkArchive(req) {
     if (!destination) continue; // the route reports an account with no archive folder
     const roles = await folderRoles(account.id, destination);
     if (!roles) continue;
-    if (String(roles.specialUse ?? '').toLowerCase() === '\\all') return { status: 403, error: ALL_MAIL_ARCHIVE_ERROR };
-    if (isProtectedDestination(destination, roles, providerProfile(account))) return { status: 403, error: PROTECTED_ARCHIVE_ERROR };
+    const profile = providerProfile(account);
+    if (isAllMailDestination(destination, roles, profile)) return { status: 403, error: ALL_MAIL_ARCHIVE_ERROR };
+    if (isProtectedDestination(destination, roles, profile)) return { status: 403, error: PROTECTED_ARCHIVE_ERROR };
   }
   return null;
 }

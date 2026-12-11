@@ -34,7 +34,8 @@ export const PROVIDERS = {
     pushesFlags: false,
     snippetIndex: false,
     speculativeFetch: false,
-    skipFolderPatterns: ['all mail', '[gmail]/starred', '[gmail]/important'],
+    // All Mail includes archived messages that have no other label to sync.
+    skipFolderPatterns: ['[gmail]/starred', '[gmail]/important'],
     // [Gmail] is a namespace container — not a selectable mailbox. It must be
     // matched exactly so that real subfolders like [Gmail]/Drafts are not skipped.
     skipFolderNames: ['[gmail]'],
@@ -206,4 +207,9 @@ export function providerProfile(account) {
   // in Canada, and so on).
   if (/(^|\.)(zoho\.(com|eu|in|com\.au|jp|com\.cn|sa|uk)|zohocloud\.ca)$/.test(host)) return PROVIDERS.zoho;
   return PROVIDERS.generic;
+}
+
+export function syncsMessageBodies(account) {
+  const profile = providerProfile(account);
+  return profile === PROVIDERS.google || profile === PROVIDERS.zoho;
 }

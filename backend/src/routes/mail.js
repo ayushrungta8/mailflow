@@ -2,6 +2,7 @@ import { listInboxGroups, readInboxGroup, unreadInboxViewIds } from '../services
 import { notifyMessageRowsDeleted } from '../services/messageRowsDeleted.js';
 import { STATUS_STALE_MS } from '../services/folderStatus.js';
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const archiver = require('archiver');
@@ -18,6 +19,8 @@ import { shrinkImage } from '../services/imageShrink.js';
 import { fitInlineImages } from '../services/inlineImageFit.js';
 import { needsCidRefetch, needsImageRefetch, settleCids, settledEarlier, withoutCidMarker } from '../utils/cidRefs.js';
 import { sanitizeDbText, storeFetchedBody } from '../services/messageBodyStore.js';
+import { syncsMessageBodies } from '../services/providers.js';
+import { androidPushEnabled } from '../services/androidPush.js';
 import { snippetFromBody, decodeMimeWords, parseRawHeaders, parseMailboxList, buildHeadersFromMessage } from '../services/messageParser.js';
 import { draftMessageSql, trashMessageSql, resolveTrashFolder, resolveAllTrashPaths, resolveAllDraftsPaths, resolveArchiveFolder, isAllMailFolder, resolveSpamFolder, resolveAllSpamPaths, getDeleteStrategy, adjustFolderCounts, fanOutReadToSiblings, fanOutStarToSiblings, fanOutBulkReadToSiblings, readCopyTargets, pushSeen } from '../utils/mailUtils.js';
 import { pluginRegistry } from '../plugins/registry.js';
@@ -33,6 +36,54 @@ import { findOwnedAccount, findOwnedMessage, findOwnedMessages, SIBLING_COUNT } 
 
 const router = Router();
 router.use(requireAuth);
+
+// A single server-only read for a device doing background sync. The device merges this
+// recent window with mail it already downloaded. Never open an IMAP session here.
+router.get('/offline-inbox', async (req, res) => {
+  const { rows } = await query(`
+    SELECT m.id, m.subject, m.from_name, m.from_email, m.date, m.snippet, m.is_read,
+           m.body_html, m.body_text, m.body_synced_at, m.xmin::text AS revision
+    FROM messages m JOIN email_accounts a ON a.id = m.account_id
+    WHERE a.user_id = $1 AND a.enabled AND upper(m.folder) = 'INBOX'
+      AND NOT m.is_deleted
+    ORDER BY m.date DESC NULLS LAST, m.id DESC
+    LIMIT 30
+  `, [req.session.userId]);
+  let localPreviewAllowed = false;
+  if (req.query.native === '1') {
+    const { rows: users } = await query('SELECT lock_pin_hash IS NULL AS allowed FROM users WHERE id = $1', [req.session.userId]);
+    localPreviewAllowed = users[0]?.allowed === true;
+  }
+  const revision = createHash('sha256')
+    .update(JSON.stringify([localPreviewAllowed, rows.map(row => [row.id, row.revision])]))
+    .digest('hex');
+  const state = { owner: req.session.userId, revision, pushConfigured: androidPushEnabled(), localPreviewAllowed };
+  res.set('Cache-Control', 'no-store');
+  if (req.query.since === revision) return res.json(state);
+  const records = rows.map(({ id, subject, from_name, from_email, date, snippet, is_read,
+    body_html: html, body_text: text, body_synced_at: synced }) => ({
+    id,
+    message: { id, subject, from_name, from_email, date, snippet, is_read },
+    body: html || text || synced
+      ? { ...splitDarkScheme(blockRemoteImages(withoutCidMarker(stripEmailHead(html)))), text, remoteImagesBlocked: true }
+      : null,
+  }));
+  res.json({ ...state, records });
+});
+
+router.post('/android-push', async (req, res) => {
+  if (!androidPushEnabled()) return res.sendStatus(503);
+  const token = req.body?.token;
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_:-]{20,4096}$/.test(token)) return res.sendStatus(400);
+  // A session owns one Android installation. Updating a rotated token replaces the old one.
+  await query(`
+    WITH replaced AS (DELETE FROM android_push_devices WHERE session_id = $2 AND token <> $1)
+    INSERT INTO android_push_devices (token, session_id)
+    VALUES ($1, $2)
+    ON CONFLICT (token) DO UPDATE SET session_id = EXCLUDED.session_id
+  `, [token, req.sessionID]);
+  res.sendStatus(204);
+});
 
 // Whether an account-scoped plugin that maintains label sibling rows (currently GTD) is active for
 // this account — the modern replacement for the former email_accounts.gtd_enabled gate on the
@@ -80,8 +131,8 @@ async function runInBatches(items, concurrency, fn) {
 //     search_vector,
 //     thread_key           -> GENERATED ALWAYS columns; Postgres computes them, and inserting
 //                             an explicit value (even NULL) errors.
-//   - is_deleted,
-//     snippet_attempted_at -> never carried; left at their defaults. The reasons are with the
+//   - is_deleted, snippet_attempted_at, body_sync_after,
+//     body_sync_requested_at -> restart work for the new UID. The reasons are with the
 //                             exclusion list in mail.relocate.test.js.
 //
 // IMPORTANT: when a migration adds a data column to `messages`, add it to RELOCATE_COPY_COLS
@@ -92,7 +143,7 @@ async function runInBatches(items, concurrency, fn) {
 const RELOCATE_COPY_COLS = [
   'message_id', 'provider_msgid', 'subject', 'from_name', 'from_email', 'to_addresses', 'cc_addresses',
   'reply_to', 'in_reply_to', 'date', 'snippet', 'is_read', 'is_starred', 'has_attachments',
-  'flags', 'body_html', 'body_text', 'attachments', 'thread_references', 'thread_id', 'is_bulk',
+  'flags', 'body_html', 'body_text', 'body_synced_at', 'attachments', 'thread_references', 'thread_id', 'is_bulk',
   'read_changed_at', 'star_changed_at', 'spam_score_sa', 'spam_score_ml', 'spam_verdict',
   'spam_analyzed_at', 'spam_details', 'spam_user_override', 'category', 'list_unsubscribe',
   'list_unsubscribe_post', 'unsubscribed_at', 'delivery_addresses', 'plugin_annotations',
@@ -503,15 +554,15 @@ const bodyRepairs = new Map();
 // changed meanwhile. Either write lands only on the row as the repair found it: one that arrives
 // after the view stopped waiting must not replace a body stored since. A failure is noted, so the
 // views after it get the stored body for a while.
-function repairBody(message) {
+function repairBody(message, background = false) {
   const { id } = message;
   const running = bodyRepairs.get(id);
   if (running) return running;
   const repair = (async () => {
     const accountResult = await query('SELECT * FROM email_accounts WHERE id = $1', [message.account_id]);
     const account = accountResult.rows[0];
-    imapManager.noteUserActivity(account.id);
-    const body = await imapManager.fetchMessageBody(account, message.uid, message.folder);
+    if (!background) imapManager.noteUserActivity(account.id);
+    const body = await imapManager.fetchMessageBody(account, message.uid, message.folder, ...(background ? [{ background }] : []));
     if (body.html == null && body.text == null) {
       noteBodyRepairFailed(id);
       return {};
@@ -541,7 +592,7 @@ router.get('/messages/:id/body', async (req, res) => {
   if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid message id' });
 
   const result = await query(`
-    SELECT m.*, a.user_id, u.preferences FROM messages m
+    SELECT m.*, a.user_id, a.imap_host, a.oauth_provider, a.protocol, u.preferences FROM messages m
     JOIN email_accounts a ON m.account_id = a.id
     JOIN users u ON u.id = a.user_id
     WHERE m.id = $1 AND a.user_id = $2
@@ -669,6 +720,24 @@ router.get('/messages/:id/body', async (req, res) => {
   // client a cached copy the click then shows instead).
   const prefetch = req.query.prefetch === '1';
   const declinePrefetch = why => res.status(204).set('X-Prefetch', why).end();
+  if (message.protocol === 'imap' && syncsMessageBodies(message)) {
+    if (cached || message.body_synced_at) {
+      if (!prefetch && (hasCidRefs || hasHttpImgs || staleImages) && !bodyRepairFailedLately(id)) {
+        repairBody(message, true).catch(() => {});
+      }
+      return serveCached();
+    }
+    if (prefetch) return declinePrefetch('later');
+    await query(`
+      UPDATE messages SET body_sync_requested_at = NOW()
+      WHERE id = $1 AND body_synced_at IS NULL
+        AND (body_sync_requested_at IS NULL OR body_sync_requested_at < NOW() - interval '1 minute')
+    `, [id]);
+    return res.status(409).json({
+      code: 'BODY_SYNC_PENDING',
+      error: 'This message is still syncing. It will be available once MailFlow has downloaded it.',
+    });
+  }
   if (cached && !hasCidRefs && !hasHttpImgs && !staleImages) return serveCached();
   if (repairOnly) {
     if (bodyRepairFailedLately(id)) return serveCached();

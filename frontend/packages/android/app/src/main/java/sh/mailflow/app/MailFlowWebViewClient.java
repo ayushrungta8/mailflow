@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.webkit.ClientCertRequest;
@@ -103,6 +104,12 @@ public class MailFlowWebViewClient extends BridgeWebViewClient {
         if (request.isForMainFrame() && isConfiguredHost(request.getUrl().toString())) {
             loadFallback(view);
         }
+    }
+
+    @Override
+    public void onPageStarted(WebView view, String url, Bitmap favicon) {
+        super.onPageStarted(view, url, favicon);
+        if (isConfiguredHost(url)) loadingFallback = false;
     }
 
     @Override

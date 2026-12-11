@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "Courrier enregistré",
+    "offline": "Hors connexion",
+    "noSaved": "Aucun courrier enregistré sur cet appareil.",
+    "noBody": "Le contenu de ce message n’a pas été enregistré sur cet appareil.",
+    "noText": "Ce message ne contient pas de texte."
+  },
   "common": {
     "cancel": "Annuler",
     "save": "Enregistrer",

@@ -19,7 +19,7 @@ describe.skipIf(!process.env.MAILFLOW_TEST_DATABASE_URL)('API token guards Postg
   const THEIRS = '44444444-4444-4444-8444-444444444444';
   const MOVE_ERROR = 'API tokens cannot move mail into Trash, Junk, Drafts, Snoozed or folders MailFlow does not sync';
   const DRAFT_ERROR = 'API tokens cannot move or archive drafts';
-  const ALL_MAIL_ERROR = "API tokens cannot archive into Gmail's All Mail, where the mail drops out of MailFlow. "
+  const ALL_MAIL_ERROR = "API tokens cannot archive into Gmail's system All Mail folder. "
     + "Create a Gmail label named Archive, or choose an archive folder in the account's settings.";
   const ARCHIVE_ERROR = 'API tokens cannot archive into Trash, Junk, Drafts, Snoozed or folders MailFlow does not sync: '
     + "check the account's archive folder setting.";

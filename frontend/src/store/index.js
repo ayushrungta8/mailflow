@@ -144,6 +144,7 @@ export const useStore = create((set, get) => ({
   // Auth
   user: null,
   setUser: (user) => {
+    setOfflineOwner(user?.id ?? null);
     // On a real identity change (login, logout, account switch) drop any queued preference
     // flush so the previous user's debounce can't save into the new/absent session.
     if (get().user?.id !== user?.id) {
@@ -1688,3 +1689,4 @@ function findSelectedMessage(s) {
     ?? Object.values(s.threadMessages).flat().find(m => m.id === id)
     ?? null;
 }
+import { setOfflineOwner } from '../utils/offlineMail.js';

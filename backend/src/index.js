@@ -57,6 +57,7 @@ import { recordHttp } from './services/performanceMetrics.js';
 import { shutDown } from './services/sendShutdown.js';
 import { startScheduledSender } from './services/scheduledSend.js';
 import { backfillMessageSearch } from './services/messageSearchBackfill.js';
+import { startMessageBodySync } from './services/messageBodySync.js';
 
 const packageMeta = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
 let buildMeta = {};
@@ -258,6 +259,7 @@ if (await closeRegistrationBeforeFirstUser()) console.log('Registration closed: 
 
 // Start background snooze watcher — polls every 60 seconds to restore snoozed messages
 imapManager.startSnoozeWatcher();
+startMessageBodySync(imapManager);
 
 // Send scheduled messages as they fall due (#543). Its first tick recovers sends a previous
 // process left unfinished, before it claims anything.

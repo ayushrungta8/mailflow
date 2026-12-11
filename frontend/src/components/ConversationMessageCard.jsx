@@ -134,10 +134,14 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
     fetchMessageBodyWithRetry(message.id, {
       load: (id, remoteImages) => api.getMessageBody(id, remoteImages),
       isCancelled: () => !mountedRef.current,
+      onSyncPending: setError,
     })
       .then(data => {
         bodyCache.set(message.id, data);
-        if (mountedRef.current) setBody(data);
+        if (mountedRef.current) {
+          setBody(data);
+          setError(null);
+        }
       })
       .catch(err => {
         if (!mountedRef.current) return;
@@ -375,14 +379,14 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
               <StarIcon filled={message.is_starred} />
             </ActionBtn>
           </div>
-          {loading && (
+          {loading && !error && (
             <div style={{ padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div className="skeleton-line" style={{ height: 13, width: '62%', borderRadius: 4 }} />
               <div className="skeleton-line" style={{ height: 13, width: '88%', borderRadius: 4 }} />
               <div className="skeleton-line" style={{ height: 13, width: '74%', borderRadius: 4 }} />
             </div>
           )}
-          {error && <div style={{ color: 'var(--red, #e03131)', fontSize: 13 }}>{error}</div>}
+          {error && <div role={loading ? 'status' : 'alert'} style={{ color: loading ? 'var(--text-secondary)' : 'var(--red, #e03131)', fontSize: 13 }}>{error}</div>}
           {/* Attachments, the reading pane's strip (#634), where the reading pane has it: above the
               message. The body response already carries them. */}
           <AttachmentStrip messageId={message.id} attachments={body?.attachments} style={{ marginBottom: 12 }} />

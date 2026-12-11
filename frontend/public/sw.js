@@ -1,17 +1,53 @@
-// MailFlow Service Worker — handles Web Push and notification clicks.
-// Intentionally minimal: no fetch interception, no caching strategy.
-// The sole purpose of this SW is push delivery and notification click handling.
+// Store only public app files here. Private mail is scoped to the current user in IndexedDB.
+const SHELL_CACHE = 'mailflow-shell-v1';
 
-self.addEventListener('install', () => {
-  // Force this SW to activate immediately, bypassing the waiting phase.
-  // Safe here because this SW does no fetch interception or caching — there
-  // is no state to hand off from the old version to the new one.
-  self.skipWaiting();
+async function rememberShell(response) {
+  if (!response.ok || !response.headers.get('Content-Type')?.includes('text/html')) return;
+  const html = await response.clone().text();
+  const assets = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(match => match[1]))];
+  if (!assets.length) return;
+  const cache = await caches.open(SHELL_CACHE);
+  await Promise.all(assets.map(async path => {
+    if (!await cache.match(path)) await cache.add(new Request(path, { credentials: 'omit' }));
+  }));
+  await cache.put('/', response);
+}
+
+self.addEventListener('install', event => {
+  event.waitUntil(fetch('/', { cache: 'reload', credentials: 'omit' })
+    .then(rememberShell).catch(() => {}).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
   // Take control of all existing clients so push events reach this SW version.
   event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('fetch', event => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (request.mode === 'navigate' && ['/', '/login', '/register'].includes(url.pathname)) {
+    const loading = fetch(request).catch(() => null);
+    if (url.pathname === '/' && !url.search) {
+      event.waitUntil(loading.then(response => response?.ok && rememberShell(response.clone())).catch(() => {}));
+    }
+    event.respondWith((async () => {
+      const network = await loading;
+      if (network?.ok) return network;
+      const cached = await (await caches.open(SHELL_CACHE)).match('/');
+      return cached || network || Response.error();
+    })());
+  } else if (url.pathname.startsWith('/assets/') && !url.search) {
+    event.respondWith((async () => {
+      const cache = await caches.open(SHELL_CACHE);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      const network = await fetch(request);
+      if (network.ok) await cache.put(request, network.clone()).catch(() => {});
+      return network;
+    })());
+  }
 });
 
 const MESSAGE_ACTIONS = [

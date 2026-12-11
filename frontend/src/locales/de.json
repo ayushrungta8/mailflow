@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "Gespeicherte E-Mails",
+    "offline": "Keine Verbindung",
+    "noSaved": "Auf diesem Gerät sind keine E-Mails gespeichert.",
+    "noBody": "Der Inhalt dieser E-Mail ist auf diesem Gerät nicht gespeichert.",
+    "noText": "Diese E-Mail enthält keinen Text."
+  },
   "common": {
     "cancel": "Abbrechen",
     "save": "Speichern",

@@ -19,6 +19,7 @@ import { applyMarkRead, scheduleMarkRead, cancelScheduledMarkRead, cancelSchedul
 import { advanceSelectionAfterRemoval, adjacentRow, openAdjacentRow } from '../utils/listSelection.js';
 import { selectListedMessage } from '../utils/conversation.js';
 import { bodyCache, prefetchBody as prefetchCachedBody } from '../utils/bodyCache.js';
+import { fetchMessageBodyWithRetry } from '../utils/messageBody.js';
 import { unsnooze, changeSnooze, refreshCounts } from '../utils/snoozeActions.js';
 import { isDarkTheme, canShowDark, showDark } from '../utils/darkScheme.js';
 import { markMessageUnread } from '../utils/messageHotkeys.js';
@@ -115,7 +116,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   // does and duplicate the mark-as-read logic here to keep state consistent.
   const selectAndMarkRead = useCallback((msg) => {
     window.dispatchEvent(new CustomEvent(MESSAGE_OPENING_EVENT));
-    api.getMessageBody(msg.id).catch(() => {});
+    prefetchCachedBody(msg.id);
     selectListedMessage(useStore, msg.id);
     cancelScheduledMarkRead(autoMarkReadTimerRef.current);
     autoMarkReadTimerRef.current = scheduleMarkRead(msg);
@@ -402,28 +403,16 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
     // from overwriting state after the user has already moved to a different message.
     let cancelled = false;
 
-    // Auto-retry helper: retries on transient errors (not-found race, dead IMAP
-    // connection, etc.) with exponential backoff before surfacing a permanent error.
-    const fetchWithRetry = async (id, attemptsLeft = 2, delay = 500) => {
-      try {
-        return await api.getMessageBody(id, imagesRequestedRef.current.has(id));
-      } catch (err) {
-        const isNotFound = /not found/i.test(err.message);
-        const isTransient = /Command failed|Command canceled|timed out|ECONNRESET|socket hang up|EPIPE/i.test(err.message);
-        if ((isNotFound || isTransient) && attemptsLeft > 0 && !cancelled) {
-          await new Promise(r => setTimeout(r, delay));
-          if (cancelled) throw err; // user navigated away during wait
-          return fetchWithRetry(id, attemptsLeft - 1, delay * 2);
-        }
-        throw err;
-      }
-    };
-
-    fetchWithRetry(selectedMessageId)
+    fetchMessageBodyWithRetry(selectedMessageId, {
+      load: id => api.getMessageBody(id, imagesRequestedRef.current.has(id)),
+      isCancelled: () => cancelled,
+      onSyncPending: setBodyError,
+    })
       .then(data => {
         if (cancelled) return;
         // Only real content is cached (bodyCache.set): empty results can be retried
         bodyCache.set(selectedMessageId, data);
+        setBodyError(null);
         setBody(data);
       })
       .catch(err => {
@@ -1812,7 +1801,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
         )}
 
         {/* Loading — skeleton body lines */}
-        {loadingBody && (
+        {loadingBody && bodyError && <p role="status">{bodyError}</p>}
+        {loadingBody && !bodyError && (
           <div style={{ padding: '20px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div className="skeleton-line" style={{ height: 13, width: '62%', borderRadius: 4 }} />
             <div className="skeleton-line" style={{ height: 13, width: '88%', borderRadius: 4 }} />

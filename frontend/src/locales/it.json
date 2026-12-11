@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "Posta salvata",
+    "offline": "Non in linea",
+    "noSaved": "Su questo dispositivo non è disponibile posta salvata.",
+    "noBody": "Il contenuto di questo messaggio non è stato salvato sul dispositivo.",
+    "noText": "Questo messaggio non contiene testo."
+  },
   "common": {
     "cancel": "Annulla",
     "save": "Salva",

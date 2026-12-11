@@ -4,6 +4,7 @@ import AccountMark from './AccountMark.jsx';
 import { useTranslation } from 'react-i18next';
 import { useStore, selectSelectedMessageMid, selectSelectedMessageAccountId } from '../store/index.js';
 import { api } from '../utils/api.js';
+import { prefetchBody } from '../utils/bodyCache.js';
 import { LAYOUTS } from '../layouts.js';
 import { senderColor } from '../themes.js';
 import { useMobile } from '../hooks/useMobile.js';
@@ -2792,7 +2793,7 @@ function MailboxList() {
       return;
     }
     recentMessageOpenUntilRef.current = Date.now() + 1500;
-    api.getMessageBody(message.id).catch(() => {});
+    prefetchBody(message.id);
     selectListedMessage(useStore, message.id);
     listRef.current?.focus({ preventScroll: true });
     markMessageReadOnOpen(message);
@@ -2857,7 +2858,7 @@ function MailboxList() {
   const handleOpenInWindow = (message) => {
     if (!message || isMobile) return;
     openMessageWindow(message.id);
-    api.getMessageBody(message.id).catch(() => {});
+    prefetchBody(message.id);
     markMessageReadOnOpen(message);
   };
 

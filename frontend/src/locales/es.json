@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "Correo guardado",
+    "offline": "Sin conexión",
+    "noSaved": "No hay correo guardado en este dispositivo.",
+    "noBody": "El cuerpo de este mensaje no se ha guardado en este dispositivo.",
+    "noText": "Este mensaje no contiene texto."
+  },
   "common": {
     "cancel": "Cancelar",
     "save": "Guardar",
