@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "E-mails salvos",
+    "offline": "Sem conexão",
+    "noSaved": "Não há e-mails salvos neste dispositivo.",
+    "noBody": "O conteúdo desta mensagem não foi salvo neste dispositivo.",
+    "noText": "Esta mensagem não contém texto."
+  },
   "common": {
     "cancel": "Cancelar",
     "save": "Salvar",
