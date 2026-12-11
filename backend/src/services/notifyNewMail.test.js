@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('./webhooks.js', () => ({ notifyWebhook: vi.fn() }));
 vi.mock('./db.js', () => ({ query: vi.fn() }));
 vi.mock('./pushNotifications.js', () => ({ sendPushToUser: vi.fn() }));
+vi.mock('./androidPush.js', () => ({ sendAndroidWake: vi.fn() }));
+import { sendAndroidWake } from './androidPush.js';
 import { notifyWebhook } from './webhooks.js';
 import { query } from './db.js';
 import { sendPushToUser } from './pushNotifications.js';
@@ -12,12 +14,14 @@ beforeEach(() => {
   query.mockResolvedValue({ rows: [{ total: 7 }] });
   sendPushToUser.mockResolvedValue();
   notifyWebhook.mockResolvedValue({ sent: true });
+  sendAndroidWake.mockResolvedValue();
 });
 describe('new mail Web Push', () => {
   it('uses the last eligible message and the user-wide unread badge', async () => {
     notifyNewMail({ userId: 'u', alertMessages: [{ subject: 'old' }, { id: 'm', fromName: 'Alice', subject: 'Hello' }], alertCount: 2 });
     await settle();
     expect(query.mock.calls[0][1]).toEqual(['u']);
+    expect(sendAndroidWake).toHaveBeenCalledWith('u', 'm');
     expect(sendPushToUser).toHaveBeenCalledWith('u', {
       title: 'Alice', body: '2 new messages', icon: '/icon-512.png', badge: '/badge-96.png', url: '/?m=m', unreadCount: 7,
     });

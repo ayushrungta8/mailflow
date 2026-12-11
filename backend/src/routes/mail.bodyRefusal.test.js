@@ -85,7 +85,8 @@ describe('GET /messages/:id/body while the provider refuses connections (#474)',
 
     const unchanged = await fetch(`${base}/api/mail/offline-inbox?since=${snapshot.revision}`);
     expect(await unchanged.json()).toEqual({
-      owner: 'user-1', revision: snapshot.revision, pushConfigured: snapshot.pushConfigured, localPreviewAllowed: false,
+      owner: 'user-1', revision: snapshot.revision, pushConfigured: snapshot.pushConfigured,
+      pushAlerts: snapshot.pushAlerts, localPreviewAllowed: false,
     });
     expect(imapManager.fetchMessageBody).not.toHaveBeenCalled();
   });

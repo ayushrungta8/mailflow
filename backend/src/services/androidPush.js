@@ -9,6 +9,10 @@ export function androidPushEnabled() {
   return Boolean(relayConfigured() || process.env.MAILFLOW_FCM_PROJECT_ID);
 }
 
+export function androidPushAlertsEnabled() {
+  return !relayConfigured() && Boolean(process.env.MAILFLOW_FCM_PROJECT_ID);
+}
+
 function relayConfigured() {
   return Boolean(process.env.MAILFLOW_ANDROID_RELAY_URL && process.env.MAILFLOW_ANDROID_RELAY_KEY_FILE);
 }
@@ -27,7 +31,7 @@ async function relayWake(token, signingKey) {
   });
 }
 
-export async function sendAndroidWake(userId) {
+export async function sendAndroidWake(userId, messageId) {
   if (!androidPushEnabled()) return;
   const { rows } = await query(`
     SELECT d.token FROM android_push_devices d
@@ -38,16 +42,20 @@ export async function sendAndroidWake(userId) {
   const signingKey = relayConfigured() ? await readFile(process.env.MAILFLOW_ANDROID_RELAY_KEY_FILE) : null;
   const accessToken = signingKey ? null : await auth.getAccessToken();
   const project = encodeURIComponent(process.env.MAILFLOW_FCM_PROJECT_ID || '');
+  // An alert identifies a stored row. Sender and subject are fetched over the
+  // authenticated MailFlow connection. Collapsing sync-only wakes is safe.
+  const data = { type: 'sync_mail' };
+  if (messageId) data.messageId = messageId;
+  const android = messageId
+    ? { priority: 'high', ttl: '3600s' }
+    : { collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' };
   for (const { token } of rows) {
     try {
       const response = signingKey ? await relayWake(token, signingKey) : await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({ message: {
-          token, data: { type: 'sync_mail' },
-          android: { collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' },
-        } }),
+        body: JSON.stringify({ message: { token, data, android } }),
       });
       if (signingKey && response.status === 410) {
         await query('DELETE FROM android_push_devices WHERE token = $1', [token]);
