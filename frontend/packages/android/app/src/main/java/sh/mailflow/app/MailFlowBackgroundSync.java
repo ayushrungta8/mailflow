@@ -13,8 +13,17 @@ import java.util.concurrent.TimeUnit;
 public final class MailFlowBackgroundSync {
     private static final String PERIODIC_WORK = "mailflow-background-mail-check";
     private static final String ONE_TIME_WORK = "mailflow-background-mail-check-once";
+    private static final String PUSH_WORK = "mailflow-background-mail-push";
 
     private MailFlowBackgroundSync() {}
+
+    static void wake(Context context) {
+        Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(MailFlowBackgroundWorker.class)
+            .setConstraints(constraints)
+            .build();
+        WorkManager.getInstance(context).enqueueUniqueWork(PUSH_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request);
+    }
 
     public static void schedule(Context context) {
         if (context == null || MailFlowNativePlugin.getSavedHost(context) == null) return;

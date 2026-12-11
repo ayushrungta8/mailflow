@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useStore } from './store/index.js';
 import { api } from './utils/api.js';
 import { startBootPrefetch, takeBootPrefetch, discardBootPrefetch } from './utils/bootPrefetch.js';
@@ -9,13 +10,33 @@ import { applyLayout } from './layouts.js';
 import LoginPage from './components/LoginPage.jsx';
 import MailApp from './components/MailApp.jsx';
 import LockScreen from './components/LockScreen.jsx';
+import OfflineMailbox from './components/OfflineMailbox.jsx';
+import { offlineOwner, readOfflineMail } from './utils/offlineMail.js';
 
 export default function App() {
+  const { t } = useTranslation();
   const { user, setUser, loadPreferences, isLocked, setLocked, lockScreen } = useStore();
   const [checking, setChecking] = useState(true);
+  const [offline, setOffline] = useState(false);
+  const [savedMail, setSavedMail] = useState([]);
+  const [reconnect, setReconnect] = useState(0);
 
-  // Register service worker on first mount — independent of auth state.
-  // The SW itself does nothing until the user explicitly grants push permission.
+  useEffect(() => {
+    const retry = () => { if (offline) setReconnect(value => value + 1); };
+    const refreshOwner = () => {
+      const activeOwner = offlineOwner();
+      setSavedMail(records => records.filter(record => record.owner === activeOwner));
+    };
+    window.addEventListener('online', retry);
+    window.addEventListener('storage', refreshOwner);
+    const retryTimer = offline ? setInterval(retry, 30_000) : null;
+    return () => {
+      window.removeEventListener('online', retry);
+      window.removeEventListener('storage', refreshOwner);
+      if (retryTimer) clearInterval(retryTimer);
+    };
+  }, [offline]);
+
   useEffect(() => {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch((err) =>
@@ -36,6 +57,12 @@ export default function App() {
   }, [setUser, setLocked]);
 
   useEffect(() => {
+    let cancelled = false;
+    setChecking(true);
+    const updateSavedMail = () => readOfflineMail().then(records => {
+      if (!cancelled) setSavedMail(records.sort((a, b) => new Date(b.message?.date || 0) - new Date(a.message?.date || 0)));
+    }).catch(() => {});
+    updateSavedMail();
     // Apply localStorage immediately so there's no flash while we check auth
     const bootTheme = localStorage.getItem('mailflow_theme') || getInitialTheme();
     applyTheme(bootTheme);
@@ -74,6 +101,8 @@ export default function App() {
     if (localStorage.getItem('mailflow_locked') !== '1') startBootPrefetch();
     api.me()
       .then(async (data) => {
+        if (cancelled) return;
+        setOffline(false);
         setUser(data.user);
         // Skip loading prefs while locked: the API is 423'd until unlock (#235).
         if (data.user?.locked) {
@@ -94,7 +123,14 @@ export default function App() {
         await loadPreferences(takeBootPrefetch('preferences'));
       })
       .catch((err) => {
+        if (cancelled) return;
         discardBootPrefetch();
+        if (offlineOwner({ includeLocked: true }) && (!err?.status || err.status >= 500)) {
+          setOffline(Boolean(offlineOwner()));
+          return;
+        }
+        setOffline(false);
+        setSavedMail([]);
         const params = new URLSearchParams(window.location.search);
         const m = params.get('m');
         if (m) sessionStorage.setItem('mailflow_deep_link_id', m);
@@ -107,8 +143,27 @@ export default function App() {
         // and clearing it then would let the next load in without the PIN.
         if (err?.status === 401) setLocked(false);
       })
-      .finally(() => setChecking(false));
-  }, [loadPreferences, setUser, setLocked, lockScreen]);
+      .finally(() => { if (!cancelled) setChecking(false); });
+    window.addEventListener('mailflow:saved-mail-ready', updateSavedMail);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('mailflow:saved-mail-ready', updateSavedMail);
+    };
+  }, [loadPreferences, setUser, setLocked, lockScreen, reconnect]);
+
+  const owner = offlineOwner();
+  const visibleSavedMail = (checking || offline) ? savedMail.filter(record => record.owner === owner) : [];
+  if (owner && visibleSavedMail.length > 0) {
+    return <OfflineMailbox records={visibleSavedMail} refreshing={checking} onRetry={() => setReconnect(value => value + 1)} />;
+  }
+  if (offline && !checking) {
+    return (
+      <main style={{ padding: 24 }}>
+        <p>{t('offlineMail.noSaved')}</p>
+        <button type="button" onClick={() => setReconnect(value => value + 1)}>{t('common.retry')}</button>
+      </main>
+    );
+  }
 
   if (checking) {
     return (

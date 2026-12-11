@@ -37,7 +37,8 @@ export const PROVIDERS = {
     pushesFlags: false,
     snippetIndex: false,
     speculativeFetch: false,
-    skipFolderPatterns: ['all mail', '[gmail]/starred', '[gmail]/important'],
+    // All Mail includes archived messages that have no other label to sync.
+    skipFolderPatterns: ['[gmail]/starred', '[gmail]/important'],
     // [Gmail] is a namespace container — not a selectable mailbox. It must be
     // matched exactly so that real subfolders like [Gmail]/Drafts are not skipped.
     skipFolderNames: ['[gmail]'],
@@ -218,4 +219,9 @@ export function providerProfile(account) {
 export function untrustedUidExpunge(account) {
   const host = (account?.imap_host || '').toLowerCase().replace(/\.$/, '');
   return /(^|\.)(qq\.com|foxmail\.com)$/.test(host);
+}
+
+export function syncsMessageBodies(account) {
+  const profile = providerProfile(account);
+  return profile === PROVIDERS.google || profile === PROVIDERS.zoho;
 }

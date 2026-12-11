@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "Zapisana poczta",
+    "offline": "Bez połączenia",
+    "noSaved": "Na tym urządzeniu nie ma zapisanej poczty.",
+    "noBody": "Treść tej wiadomości nie została zapisana na tym urządzeniu.",
+    "noText": "Ta wiadomość nie zawiera tekstu."
+  },
   "common": {
     "cancel": "Anuluj",
     "save": "Zapisz",

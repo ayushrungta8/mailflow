@@ -7,12 +7,15 @@ export async function fetchMessageBodyWithRetry(messageId, {
   delay = 500,
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
   isCancelled = () => false,
+  onSyncPending,
 }) {
   try {
     return await load(messageId, remoteImages);
   } catch (error) {
-    if (!RETRYABLE_BODY_ERROR.test(error.message) || attempts <= 0 || isCancelled()) throw error;
-    await wait(delay);
+    const syncing = error.code === 'BODY_SYNC_PENDING';
+    if ((!syncing && !RETRYABLE_BODY_ERROR.test(error.message)) || attempts <= 0 || isCancelled()) throw error;
+    if (syncing) onSyncPending?.(error.message);
+    await wait(syncing ? delay * 10 : delay);
     if (isCancelled()) throw error;
     return fetchMessageBodyWithRetry(messageId, {
       load,
@@ -21,6 +24,7 @@ export async function fetchMessageBodyWithRetry(messageId, {
       delay: delay * 2,
       wait,
       isCancelled,
+      onSyncPending,
     });
   }
 }

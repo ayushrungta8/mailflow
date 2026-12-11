@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "Saved mail",
+    "offline": "Offline",
+    "noSaved": "No saved mail is available on this device.",
+    "noBody": "This message body has not been saved on this device.",
+    "noText": "This message has no text."
+  },
   "common": {
     "cancel": "Cancel",
     "save": "Save",
