@@ -77,7 +77,7 @@ export async function mailflowWake(request, env) {
       body: JSON.stringify({ message: {
         token: input.token,
         data: { type: 'sync_mail' },
-        android: { restricted_package_name: 'sh.mailflow.app', collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' },
+        android: { restricted_package_name: 'sh.mailflow.fork', collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' },
       } }),
     });
     if (response.ok) return new Response(null, { status: 202 });
