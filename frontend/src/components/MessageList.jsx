@@ -95,7 +95,7 @@ const MANUAL_SYNC_FALLBACK_MS = [5000, 15000];
 // One height for the desktop list toolbar's controls, text and icon alike, so they line up (#766).
 // The mobile toolbar keeps its 44px touch targets.
 const TOOLBAR_CONTROL_HEIGHT = 24;
-const UNREAD_ROW_BACKGROUND = 'color-mix(in srgb, var(--bg-primary) 94%, var(--accent))';
+const UNREAD_ROW_BACKGROUND = 'var(--message-list-unread-bg, color-mix(in srgb, var(--bg-primary) 94%, var(--accent)))';
 const MOBILE_INBOX_ROW_PADDING = '14px 8px';
 
 const SWIPE_ACTIONS = {
@@ -1629,7 +1629,6 @@ function MailboxList() {
   const handleAvatarClick = useCallback((id) => {
     const idx = displayMessages.findIndex(m => m.id === id);
     lastSelectIdxRef.current = idx;
-    setSelectionModeActive(true);
     setSelectedIds(prev => {
       const next = new Set(prev);
       next.has(id) ? next.delete(id) : next.add(id);
@@ -1657,7 +1656,6 @@ function MailboxList() {
     const clickedIdx = msgs.findIndex(m => m.id === id);
     if (clickedIdx === -1) return;
     const anchorIdx = msgs.findIndex(m => m.id === selectedMessageId);
-    setSelectionModeActive(true);
     setSelectedIds(() => {
       const next = new Set();
       if (isRange && anchorIdx >= 0) {
@@ -2966,7 +2964,11 @@ function MailboxList() {
   const filteredCount = isFilteredMailbox || unreadOnly || (activeCategory && categorizationActive && selectedFolder === 'INBOX');
 
   // Derived bulk-selection values (computed fresh each render, no stale closure risk)
-  const selectionMode = selectedIds.size > 0 || selectionModeActive;
+  // The mobile menu can arm row picking before the first tap.
+  useEffect(() => {
+    if (selectedIds.size > 0) setSelectionModeActive(false);
+  }, [selectedIds.size]);
+  const selectionMode = selectedIds.size > 0 || (isMobile && selectionModeActive);
   // A row's body loads while the mouse rests on it, so the click shows it at once (#677).
   const hoverPrefetch = useHoverPrefetch({ enabled: !isMobile && !selectionMode });
   const selectedMsgs = displayMessages.filter(m => selectedIds.has(m.id));
@@ -3165,19 +3167,18 @@ function MailboxList() {
       {/* ── Desktop header ──────────────────────────────────────────────── */}
       {!isMobile && <div style={{
         padding: '14px 16px 10px', borderBottom: '1px solid var(--border-subtle)',
+        background: 'var(--message-list-toolbar-bg, transparent)',
         boxShadow: listScrolled ? '0 1px 10px rgba(0,0,0,0.2)' : 'none',
         transition: 'box-shadow 0.2s ease',
       }}>
-        {/* Title row: label, then count + controls. When the title and every control do not fit on one
-            row, the header takes its two-row form (headerCompact), with Sort, Unread, page size and layout
-            on the row below. In a list narrower still, the controls wrap below the title, right-aligned,
-            instead of squeezing the title away (#766). */}
+        {/* Keep mail actions by the title and view controls at the far edge.
+            Narrow panes still use the measured two-row header (#766). */}
         <div ref={headerFit.rowRef} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 6, rowGap: 6, marginBottom: headerCompact ? 6 : 10 }}>
           <h2 ref={headerFit.titleRef} style={{
             margin: 0, fontSize: 15, fontWeight: 600,
             color: 'var(--text-primary)',
             // Shrinks but never grows, so its scrollWidth is the title's own width in both header
-            // forms (useHeaderControlsFit); the controls' marginLeft: 'auto' keeps them right-aligned.
+            // forms (useHeaderControlsFit).
             flex: '0 1 auto', minWidth: 0,
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             display: 'flex', alignItems: 'center',
@@ -3199,13 +3200,27 @@ function MailboxList() {
               </svg>
             ) : label}
           </h2>
-          <div ref={headerFit.controlsRef} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
-            {!searchQuery && (
-              <span title={isSnoozedView && isUnified ? 'Snoozed messages in every account' : filteredCount ? 'Cached results matching this filter' : !headerCountKnown ? 'Mailbox count not yet available' : headerCountStale ? 'Last observed mailbox count; awaiting server refresh' : 'Messages reported by the mail server'} style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
-                {/* The Snoozed view across accounts (#269) counts what the list returned: every account's Snoozed folder. */}
-                {filteredCount || (isSnoozedView && isUnified) ? messagesTotal : !headerCountKnown ? '—' : `${headerCountStale ? '~' : ''}${headerServerTotal}`}
-              </span>
-            )}
+          <div ref={headerFit.controlsRef} style={{ display: selectionMode ? 'none' : 'flex', flex: '1 1 auto', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+            {/* Select all available messages in this view */}
+            <button
+              onClick={() => selectAll(displayMessages)}
+              disabled={displayMessages.length === 0}
+              title={selectAllLabel}
+              style={{
+                background: 'none',
+                border: '1px solid transparent',
+                borderRadius: 6, padding: '0 6px', height: TOOLBAR_CONTROL_HEIGHT, boxSizing: 'border-box',
+                color: 'var(--text-tertiary)',
+                cursor: displayMessages.length ? 'pointer' : 'default', display: 'flex', alignItems: 'center',
+                transition: 'color 0.15s, border-color 0.15s, background 0.15s',
+              }}
+              onMouseEnter={e => { if (!e.currentTarget.disabled) { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.borderColor = 'var(--border)'; }}}
+              onMouseLeave={e => { if (!e.currentTarget.disabled) { e.currentTarget.style.color = 'var(--text-tertiary)'; e.currentTarget.style.borderColor = 'transparent'; }}}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="3" width="18" height="18" rx="2"/>
+              </svg>
+            </button>
             {/* Sync button */}
             <button
               onClick={handleSync}
@@ -3232,6 +3247,52 @@ function MailboxList() {
                 <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
               </svg>
             </button>
+
+            {!headerCompact && (
+              <>
+                {markReadButton}
+                {sortable && <ListSortMenu accountId={selectedAccountId} folder={selectedFolder} />}
+                {/* Filter unread */}
+                <button
+                  onClick={() => setUnreadOnly(!unreadOnly)}
+                  title={unreadOnly ? t('messageList.showAll') : t('messageList.unreadOnly')}
+                  style={{
+                    background: unreadOnly ? 'var(--accent-dim)' : 'none',
+                    border: `1px solid ${unreadOnly ? 'var(--accent)' : 'var(--border)'}`,
+                    borderRadius: 6, padding: '0 8px', height: TOOLBAR_CONTROL_HEIGHT, boxSizing: 'border-box',
+                    color: unreadOnly ? 'var(--accent)' : 'var(--text-tertiary)',
+                    cursor: 'pointer', fontSize: 11, fontWeight: 500,
+                    display: 'flex', alignItems: 'center',
+                  }}
+                >
+                  {t('messageList.unread')}
+                </button>
+              </>
+            )}
+            {!searchQuery && (
+              <span title={isSnoozedView && isUnified ? 'Snoozed messages in every account' : filteredCount ? 'Cached results matching this filter' : !headerCountKnown ? 'Mailbox count not yet available' : headerCountStale ? 'Last observed mailbox count; awaiting server refresh' : 'Messages reported by the mail server'} style={{ fontSize: 12, color: 'var(--text-tertiary)', marginLeft: 'auto' }}>
+                {/* The Snoozed view across accounts (#269) counts what the list returned: every account's Snoozed folder. */}
+                {filteredCount || (isSnoozedView && isUnified) ? messagesTotal : !headerCountKnown ? '—' : `${headerCountStale ? '~' : ''}${headerServerTotal}`}
+              </span>
+            )}
+            {!headerCompact && (
+              <select
+                value={pageSize}
+                onChange={e => setPageSize(parseInt(e.target.value))}
+                title={t('messageList.messagesPerPage')}
+                style={{
+                  background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
+                  borderRadius: 6, padding: '0 6px', height: TOOLBAR_CONTROL_HEIGHT, boxSizing: 'border-box',
+                  color: 'var(--text-tertiary)', cursor: 'pointer',
+                  fontSize: 11, outline: 'none', marginLeft: searchQuery ? 'auto' : undefined,
+                }}
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={200}>200</option>
+              </select>
+            )}
 
             {/* Layout picker — one-row header only; the two-row form renders it in the controls row below */}
             {!headerCompact && (
@@ -3308,74 +3369,14 @@ function MailboxList() {
               </div>
             )}
 
-            {/* In wide layouts, keep filter + page size inline */}
-            {!headerCompact && (
-              <>
-                {sortable && <ListSortMenu accountId={selectedAccountId} folder={selectedFolder} />}
-                {/* Filter unread */}
-                <button
-                  onClick={() => setUnreadOnly(!unreadOnly)}
-                  title={unreadOnly ? t('messageList.showAll') : t('messageList.unreadOnly')}
-                  style={{
-                    background: unreadOnly ? 'var(--accent-dim)' : 'none',
-                    border: `1px solid ${unreadOnly ? 'var(--accent)' : 'var(--border)'}`,
-                    borderRadius: 6, padding: '0 8px', height: TOOLBAR_CONTROL_HEIGHT, boxSizing: 'border-box',
-                    color: unreadOnly ? 'var(--accent)' : 'var(--text-tertiary)',
-                    cursor: 'pointer', fontSize: 11, fontWeight: 500,
-                    display: 'flex', alignItems: 'center',
-                  }}
-                >
-                  {t('messageList.unread')}
-                </button>
-                {markReadButton}
-                {/* Page size */}
-                <select
-                  value={pageSize}
-                  onChange={e => setPageSize(parseInt(e.target.value))}
-                  title={t('messageList.messagesPerPage')}
-                  style={{
-                    background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
-                    borderRadius: 6, padding: '0 6px', height: TOOLBAR_CONTROL_HEIGHT, boxSizing: 'border-box',
-                    color: 'var(--text-tertiary)', cursor: 'pointer',
-                    fontSize: 11, outline: 'none',
-                  }}
-                >
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                  <option value={200}>200</option>
-                </select>
-              </>
-            )}
-            {/* Select / cancel selection */}
-            <button
-              onClick={() => selectionMode ? clearSelection() : setSelectionModeActive(true)}
-              title={selectionMode ? t('common.cancel') : t('messageList.selectMessages')}
-              style={{
-                background: selectionMode ? 'var(--accent-dim)' : 'none',
-                border: `1px solid ${selectionMode ? 'var(--accent)' : 'transparent'}`,
-                borderRadius: 6, padding: '0 6px', height: TOOLBAR_CONTROL_HEIGHT, boxSizing: 'border-box',
-                color: selectionMode ? 'var(--accent)' : 'var(--text-tertiary)',
-                cursor: 'pointer', display: 'flex', alignItems: 'center',
-                transition: 'color 0.15s, border-color 0.15s, background 0.15s',
-              }}
-              onMouseEnter={e => { if (!selectionMode) { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.borderColor = 'var(--border)'; }}}
-              onMouseLeave={e => { if (!selectionMode) { e.currentTarget.style.color = 'var(--text-tertiary)'; e.currentTarget.style.borderColor = 'transparent'; }}}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="3" width="18" height="18" rx="2"/>
-                <polyline points="9 11 12 14 22 4"/>
-              </svg>
-            </button>
           </div>
         </div>
 
         {/* Two-row form: sort + filter + page size + layout picker on their own row. When they do not fit,
             Sort drops its label if that is enough; otherwise the row breaks evenly, two per line (#766) */}
         {headerCompact && (
-          <div ref={headerFit.extraRef} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 4, rowGap: headerFit.secondRowBreak ? 0 : 4, marginBottom: 6 }}>
-            {/* Sort shows only its icon when that is what lets this row fit on one line */}
-            {sortable && <ListSortMenu accountId={selectedAccountId} folder={selectedFolder} iconOnly={headerFit.sortIconOnly} />}
+          <div ref={headerFit.extraRef} style={{ display: selectionMode ? 'none' : 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 4, rowGap: headerFit.secondRowBreak ? 0 : 4, marginBottom: 6 }}>
+            {markReadButton}
             <button
               onClick={() => setUnreadOnly(!unreadOnly)}
               title={unreadOnly ? t('messageList.showAll') : t('messageList.unreadOnly')}
@@ -3390,10 +3391,10 @@ function MailboxList() {
             >
               {t('messageList.unread')}
             </button>
-            {markReadButton}
-            {/* Two per line rather than one control alone on a third (useHeaderControlsFit) */}
-            {/* The break is a line of its own, so it carries the 4px between the two lines (rowGap is 0 then) */}
+            {/* Keep mail actions together when view controls need their own line. */}
             {headerFit.secondRowBreak && <span data-row-break="" aria-hidden="true" style={{ flexBasis: '100%', height: 4 }} />}
+            {/* Sort shows only its icon when that is what lets this row fit on one line */}
+            {sortable && <ListSortMenu accountId={selectedAccountId} folder={selectedFolder} iconOnly={headerFit.sortIconOnly} />}
             <select
               value={pageSize}
               onChange={e => setPageSize(parseInt(e.target.value))}
@@ -3941,7 +3942,7 @@ function MailboxList() {
         )}
 
         {/* ── Bulk-action toolbar ───────────────────────────── */}
-        {selectionMode && (
+        {selectedCount > 0 && (
           <div style={{
             position: 'sticky', top: 0, zIndex: 10,
             display: 'flex', alignItems: 'center', gap: 6,
@@ -3961,7 +3962,7 @@ function MailboxList() {
               aria-label={selectAllLabel}
               style={{ cursor: 'pointer', accentColor: 'var(--accent)', flexShrink: 0 }}
             />
-            <span style={{ fontSize: 12, color: 'var(--text-secondary)', flex: 1, userSelect: 'none' }}>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', flex: isMobile ? 1 : undefined, userSelect: 'none' }}>
               {t('messageList.selectedCount', { count: selectedCount })}
             </span>
 
@@ -4347,7 +4348,7 @@ function MailboxList() {
                 onToggleSelect={handleRowToggleSelect}
                 onRangeSelect={handleRangeSelect}
                 onModifierSelect={handleModifierSelect}
-                onLongPress={isMobile ? (id) => { setSelectionModeActive(true); toggleSelect(id); } : undefined}
+                onLongPress={isMobile ? toggleSelect : undefined}
                 onExplainSpam={(msg) => setSpamExplainMessageId(msg.id)}
               />
             );
@@ -4392,7 +4393,7 @@ function MailboxList() {
                 swipeRightAction={swipeRightAction}
                 onSwipeLeft={selectionMode || swipeLeftAction === 'disabled' ? undefined : (msg) => runSwipeAction(swipeLeftAction, msg)}
                 onSwipeRight={selectionMode || swipeRightAction === 'disabled' ? undefined : (msg) => runSwipeAction(swipeRightAction, msg)}
-                onLongPress={isMobile ? (id) => { setSelectionModeActive(true); toggleSelect(id); } : undefined}
+                onLongPress={isMobile ? toggleSelect : undefined}
                 onExplainSpam={(msg) => setSpamExplainMessageId(msg.id)}
               />
             );
@@ -4962,11 +4963,11 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" strokeWidth="3" style={{ stroke: 'var(--accent-text)' }}>
                   <polyline points="20 6 9 17 4 12"/>
                 </svg>
-              ) : (
+              ) : (!selectionMode || isMobile) ? (
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="2.5">
                   <polyline points="20 6 9 17 4 12"/>
                 </svg>
-              )
+              ) : null
             ) : (
               <>
                 {(message.from_name || message.from_email || '?')[0].toUpperCase()}
@@ -5290,11 +5291,11 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" strokeWidth="3" style={{ stroke: 'var(--accent-text)' }}>
                   <polyline points="20 6 9 17 4 12"/>
                 </svg>
-              ) : (
+              ) : (!selectionMode || isMobile) ? (
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="2.5">
                   <polyline points="20 6 9 17 4 12"/>
                 </svg>
-              )
+              ) : null
             ) : (
               <>
                 {(message.from_name || message.from_email || '?')[0].toUpperCase()}

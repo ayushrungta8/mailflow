@@ -776,7 +776,9 @@ body, #root {
 }
 
 :root[data-mailflow-theme="graphite"] {
-  --compose-bg: #252525;
+  --message-list-toolbar-bg: #1d1c1b;
+  --message-list-unread-bg: #2e2b29;
+  --compose-bg: #302e2c;
   --compose-text: var(--text-primary);
 }
 
