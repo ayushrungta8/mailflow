@@ -35,3 +35,6 @@ output/
 
 # Private Zoho OAuth configuration
 connection.json
+
+# Android Firebase project configuration
+frontend/packages/android/app/google-services.json

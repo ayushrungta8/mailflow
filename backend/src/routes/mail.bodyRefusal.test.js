@@ -48,4 +48,45 @@ describe('GET /messages/:id/body while the provider refuses connections (#474)',
     const res = await fetch(`${base}/api/mail/messages/${MSG_ID}/body`);
     expect(res.status).toBe(500);
   });
+
+  it.each(['imap.gmail.com', 'imappro.zoho.com'])('reads stored mail for %s during an IMAP outage', async imap_host => {
+    query.mockResolvedValue({ rows: [{ ...row, protocol: 'imap', imap_host, body_text: 'Saved body', snippet: 'Saved' }] });
+    const res = await fetch(`${base}/api/mail/messages/${MSG_ID}/body`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ text: 'Saved body' });
+    expect(imapManager.fetchMessageBody).not.toHaveBeenCalled();
+  });
+
+  it('queues an uncached Gmail message in the background without live IMAP on open', async () => {
+    query.mockResolvedValue({ rows: [{ ...row, protocol: 'imap', imap_host: 'imap.gmail.com' }] });
+    const res = await fetch(`${base}/api/mail/messages/${MSG_ID}/body`);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'BODY_SYNC_PENDING' });
+    expect(query.mock.calls[1][0]).toContain('body_sync_requested_at');
+    expect(imapManager.fetchMessageBody).not.toHaveBeenCalled();
+  });
+
+  it('serves verified attachment-only mail from the server cache', async () => {
+    const attachments = [{ part: '2', filename: 'document.pdf' }];
+    query.mockResolvedValue({ rows: [{ ...row, protocol: 'imap', imap_host: 'imap.gmail.com', body_synced_at: new Date(), attachments }] });
+    const res = await fetch(`${base}/api/mail/messages/${MSG_ID}/body`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ attachments });
+    expect(imapManager.fetchMessageBody).not.toHaveBeenCalled();
+  });
+
+  it('sends a stored inbox snapshot, then omits unchanged mail on the next refresh', async () => {
+    query.mockResolvedValue({ rows: [{ ...row, body_text: 'Saved body', revision: '42' }] });
+    const response = await fetch(`${base}/api/mail/offline-inbox`);
+    const snapshot = await response.json();
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(snapshot.records).toMatchObject([{ id: MSG_ID, body: { text: 'Saved body' } }]);
+    expect(query.mock.calls[0][1]).toEqual(['user-1']);
+
+    const unchanged = await fetch(`${base}/api/mail/offline-inbox?since=${snapshot.revision}`);
+    expect(await unchanged.json()).toEqual({
+      owner: 'user-1', revision: snapshot.revision, pushConfigured: snapshot.pushConfigured, localPreviewAllowed: false,
+    });
+    expect(imapManager.fetchMessageBody).not.toHaveBeenCalled();
+  });
 });

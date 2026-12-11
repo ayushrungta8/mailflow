@@ -1,4 +1,11 @@
 {
+  "offlineMail": {
+    "title": "已保存的邮件",
+    "offline": "离线",
+    "noSaved": "此设备没有已保存的邮件。",
+    "noBody": "此邮件的正文未保存在此设备上。",
+    "noText": "此邮件没有文本内容。"
+  },
   "common": {
     "cancel": "取消",
     "save": "保存",

@@ -69,14 +69,32 @@
         cursor: wait;
         opacity: 0.7;
       }
+
+      #saved-mail {
+        width: min(100%, 720px);
+        text-align: left;
+        overflow-wrap: anywhere;
+      }
+
+      #saved-mail ul { padding: 0; list-style: none; }
+      #saved-mail li button { width: 100%; margin: 0 0 6px; text-align: left; padding: 10px; }
+      #saved-mail iframe { width: 100%; min-height: 65vh; border: 0; background: white; }
     </style>
   </head>
   <body>
-    <main>
+    <main id="connection-error">
       <img src="../electron/icons/512x512.png" alt="MailFlow" />
       <h1 id="title">Host is not available</h1>
       <p id="message">MailFlow could not reach the configured server. Check the host address or choose a different MailFlow server.</p>
       <button id="change-host-button" type="button">Change host</button>
+    </main>
+    <main id="saved-mail" hidden>
+      <h1>Saved mail</h1>
+      <p>Offline</p>
+      <button id="reconnect" type="button">Reconnect</button>
+      <ul id="saved-list"></ul>
+      <button id="older-mail" type="button" hidden>Show older saved mail</button>
+      <article id="saved-message" hidden></article>
     </main>
 
     <script>
@@ -103,6 +121,63 @@
         document.querySelector('#title').textContent = reason.title;
         document.querySelector('#message').textContent = reason.message;
       }
+
+      async function showSavedMail() {
+        const plugin = window.Capacitor?.Plugins?.MailFlowNative;
+        if (!plugin || reason) return;
+        const list = document.querySelector('#saved-list');
+        const article = document.querySelector('#saved-message');
+        const older = document.querySelector('#older-mail');
+        let offset = 0;
+        const appendPage = async () => {
+          const { records } = await plugin.readSavedMail({ offset });
+          if (!records.length && offset === 0) return;
+          document.querySelector('#connection-error').hidden = true;
+          document.querySelector('#saved-mail').hidden = false;
+          offset += records.length;
+          older.hidden = records.length < 100;
+          for (const entry of records) {
+            const item = document.createElement('li');
+            const open = document.createElement('button');
+            open.textContent = entry.message?.subject || '(No subject)';
+            open.onclick = async () => {
+              const { records } = await plugin.readSavedMail({ id: entry.id });
+              const body = records[0]?.body;
+              const back = document.createElement('button');
+              const heading = document.createElement('h2');
+              heading.textContent = open.textContent;
+              back.textContent = 'Back to saved mail';
+              back.onclick = () => { article.hidden = true; list.hidden = false; older.hidden = offset < 100; };
+              article.replaceChildren(back, heading);
+              if (body?.html) {
+                const frame = document.createElement('iframe');
+                frame.title = heading.textContent;
+                frame.setAttribute('sandbox', '');
+                frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; form-action \'none\'">' + body.html;
+                article.append(frame);
+              } else {
+                const content = document.createElement('p');
+                content.style.whiteSpace = 'pre-wrap';
+                content.textContent = body?.text || entry.message?.snippet || 'No saved message text.';
+                article.append(content);
+              }
+              article.hidden = false;
+              list.hidden = true;
+              older.hidden = true;
+            };
+            item.append(open);
+            list.append(item);
+          }
+        };
+        older.onclick = () => appendPage().catch(() => {});
+        document.querySelector('#reconnect').onclick = async () => {
+          const { host } = await plugin.getHost();
+          if (host) location.replace(host);
+        };
+        await appendPage();
+      }
+
+      window.addEventListener('load', () => showSavedMail().catch(() => {}));
 
       function installCapacitorNativeBridge() {
         // As on the setup page: a partial window.mailflowNative may be here already (#776).
