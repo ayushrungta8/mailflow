@@ -78,14 +78,9 @@ public class MailFlowNativePlugin extends Plugin {
     // of the setup page has no Capacitor bridge, so a host entered there was opened in the
     // browser and never saved.
     private static final String SETUP_PATH = "/index.html";
-    private static final String UPDATE_RELEASE_URL = "https://api.github.com/repos/maathimself/mailflow/releases/latest";
-    
-    /* Old dev fork url
-    private static final String UPDATE_RELEASE_URL = "https://api.github.com/repos/dcoffin88/mailflow/releases/latest";
-    */
-    
+    private static final String UPDATE_RELEASE_URL = "https://api.github.com/repos/ayushrungta8/mailflow/releases/latest";
     private static final String UPDATE_ERROR_MESSAGE = "Could not check for MailFlow updates. Please visit the website instead.";
-    private static final Pattern VERSION_PATTERN = Pattern.compile("\\d+(?:\\.\\d+){0,2}");
+    private static final Pattern VERSION_PATTERN = Pattern.compile("(?:ayush-v)?(\\d+)\\.(\\d+)\\.(\\d+)-fork\\.(\\d+)");
 
     private static final List<JSObject> pendingActions = new ArrayList<>();
     private static MailFlowNativePlugin instance;
@@ -1143,12 +1138,12 @@ public class MailFlowNativePlugin extends Plugin {
         return status;
     }
 
-    private static boolean isNewerVersion(String candidate, String current) {
+    static boolean isNewerVersion(String candidate, String current) {
         int[] next = parseVersion(candidate);
         int[] installed = parseVersion(current);
         if (next == null || installed == null) return false;
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < next.length; i++) {
             if (next[i] > installed[i]) return true;
             if (next[i] < installed[i]) return false;
         }
@@ -1158,13 +1153,12 @@ public class MailFlowNativePlugin extends Plugin {
 
     private static int[] parseVersion(String value) {
         Matcher matcher = VERSION_PATTERN.matcher(value == null ? "" : value);
-        if (!matcher.find()) return null;
+        if (!matcher.matches()) return null;
 
-        String[] parts = matcher.group().split("\\.");
-        int[] version = new int[] { 0, 0, 0 };
-        for (int i = 0; i < Math.min(parts.length, 3); i++) {
+        int[] version = new int[matcher.groupCount()];
+        for (int i = 0; i < version.length; i++) {
             try {
-                version[i] = Integer.parseInt(parts[i]);
+                version[i] = Integer.parseInt(matcher.group(i + 1));
             } catch (NumberFormatException ignored) {
                 return null;
             }
