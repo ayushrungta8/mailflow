@@ -43,6 +43,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONException;
@@ -362,8 +363,13 @@ public class MailFlowNativePlugin extends Plugin {
         call.resolve();
     }
 
-    static void postNewMailNotification(Context context, String title, String body, String messageId, String accountId, String folder, JSObject message) {
+    static synchronized void postNewMailNotification(Context context, String title, String body, String messageId, String accountId, String folder, JSObject message) {
         if (!hasNotificationPermission(context)) return;
+
+        SharedPreferences delivered = context.getSharedPreferences("mailflow-delivered-alerts", Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        long cutoff = now - TimeUnit.HOURS.toMillis(1);
+        if (messageId != null && delivered.getLong(messageId, 0) > cutoff) return;
 
         Intent intent = new Intent(context, MainActivity.class);
         intent.setAction(ACTION_OPEN_MESSAGE);
@@ -423,6 +429,13 @@ public class MailFlowNativePlugin extends Plugin {
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build());
+            if (messageId != null) {
+                SharedPreferences.Editor editor = delivered.edit();
+                delivered.getAll().forEach((id, time) -> {
+                    if (time instanceof Long && (Long) time <= cutoff) editor.remove(id);
+                });
+                editor.putLong(messageId, now).apply();
+            }
         } catch (SecurityException ignored) {}
     }
 

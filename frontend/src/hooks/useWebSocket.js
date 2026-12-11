@@ -15,8 +15,19 @@ function _applyServerCounts(counts) {
   useStore.getState().setUnreadCounts(counts);
 }
 
-async function _forwardNativeNewMailNotification(notification) {
+async function _forwardNativeNewMailNotification(notification, latest, t) {
   await installCapacitorNativeBridge();
+  if (window.mailflowNative?.platform === 'android' && latest.id !== notification.messageId) {
+    // Match the message chosen by the server push so Android can deduplicate the two alerts.
+    notification = {
+      ...notification,
+      title: latest.fromName || latest.fromEmail || t('notifications.newMessage'),
+      body: latest.subject || t('common.noSubject'),
+      folder: latest.folder || notification.folder,
+      messageId: latest.id,
+      message: latest,
+    };
+  }
   window.mailflowNative?.notifications?.showNewMail?.({
     title: notification.title,
     body: notification.body,
@@ -181,7 +192,7 @@ export function useWebSocket() {
             playNotificationSound(notificationSound, customSoundDataUrl);
           }
 
-          _forwardNativeNewMailNotification(notification);
+          _forwardNativeNewMailNotification(notification, alertMessages.at(-1), t);
         }
 
         if (messages && messages.length > 0) {

@@ -20,7 +20,7 @@ import { fitInlineImages } from '../services/inlineImageFit.js';
 import { needsCidRefetch, needsImageRefetch, settleCids, settledEarlier, withoutCidMarker } from '../utils/cidRefs.js';
 import { sanitizeDbText, storeFetchedBody } from '../services/messageBodyStore.js';
 import { syncsMessageBodies } from '../services/providers.js';
-import { androidPushEnabled } from '../services/androidPush.js';
+import { androidPushAlertsEnabled, androidPushEnabled } from '../services/androidPush.js';
 import { snippetFromBody, decodeMimeWords, parseRawHeaders, parseMailboxList, buildHeadersFromMessage } from '../services/messageParser.js';
 import { draftMessageSql, trashMessageSql, resolveTrashFolder, resolveAllTrashPaths, resolveAllDraftsPaths, resolveArchiveFolder, isAllMailFolder, resolveSpamFolder, resolveAllSpamPaths, getDeleteStrategy, adjustFolderCounts, fanOutReadToSiblings, fanOutStarToSiblings, fanOutBulkReadToSiblings, readCopyTargets, pushSeen } from '../utils/mailUtils.js';
 import { pluginRegistry } from '../plugins/registry.js';
@@ -57,7 +57,10 @@ router.get('/offline-inbox', async (req, res) => {
   const revision = createHash('sha256')
     .update(JSON.stringify([localPreviewAllowed, rows.map(row => [row.id, row.revision])]))
     .digest('hex');
-  const state = { owner: req.session.userId, revision, pushConfigured: androidPushEnabled(), localPreviewAllowed };
+  const state = {
+    owner: req.session.userId, revision, pushConfigured: androidPushEnabled(),
+    pushAlerts: androidPushAlertsEnabled(), localPreviewAllowed,
+  };
   res.set('Cache-Control', 'no-store');
   if (req.query.since === revision) return res.json(state);
   const records = rows.map(({ id, subject, from_name, from_email, date, snippet, is_read,

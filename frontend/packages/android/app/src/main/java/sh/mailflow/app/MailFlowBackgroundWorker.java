@@ -2,8 +2,10 @@ package sh.mailflow.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.webkit.CookieManager;
 import androidx.annotation.NonNull;
+import com.getcapacitor.JSObject;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 import com.google.android.gms.tasks.Tasks;
@@ -49,7 +51,19 @@ public class MailFlowBackgroundWorker extends Worker {
 
         try {
             SSLSocketFactory socketFactory = MailFlowClientCertificate.socketFactory(context, host);
-            syncOfflineMail(context, host, cookie, socketFactory);
+            String messageId = getInputData().getString(MailFlowBackgroundSync.ALERT_MESSAGE_ID);
+            String scope = MailFlowOfflineMail.scope(context);
+            if (messageId != null && scope != null) {
+                try {
+                    JSONObject message = getJson(host + "/api/mail/messages/" + Uri.encode(messageId), cookie, socketFactory);
+                    if (scope.equals(MailFlowOfflineMail.scope(context))) postAlert(context, message, 1);
+                } catch (HttpError error) {
+                    if (error.status != 401 && error.status != 404 && error.status != 423) throw error;
+                }
+            }
+            boolean pushAlerts = syncOfflineMail(context, host, cookie, socketFactory);
+            if (pushAlerts || messageId != null) return Result.success();
+
             JSONObject counts = getJson(host + "/api/mail/unread-counts", cookie, socketFactory);
             int unreadTotal = counts.optInt("total", 0);
 
@@ -58,22 +72,7 @@ public class MailFlowBackgroundWorker extends Worker {
 
             if (lastUnreadTotal >= 0 && unreadTotal > lastUnreadTotal) {
                 JSONObject latest = getLatestUnreadMessage(host, cookie, socketFactory);
-                int delta = unreadTotal - lastUnreadTotal;
-                String title = latest.optString("from_name", latest.optString("from_email", "New mail"));
-                String body = latest.optString("subject", delta == 1 ? "You have new mail." : delta + " new messages");
-                String messageId = latest.optString("id", null);
-                String accountId = latest.optString("account_id", null);
-                String folder = latest.optString("folder", "INBOX");
-
-                MailFlowNativePlugin.postNewMailNotification(
-                    context,
-                    title == null || title.isEmpty() ? "New mail" : title,
-                    body == null || body.isEmpty() ? "You have new mail." : body,
-                    messageId,
-                    accountId,
-                    folder,
-                    com.getcapacitor.JSObject.fromJSONObject(latest)
-                );
+                postAlert(context, latest, unreadTotal - lastUnreadTotal);
             }
 
             updateUnreadBaseline(context, unreadTotal);
@@ -83,20 +82,31 @@ public class MailFlowBackgroundWorker extends Worker {
         }
     }
 
-    private static void syncOfflineMail(Context context, String host, String cookie, SSLSocketFactory socketFactory) throws Exception {
+    private static void postAlert(Context context, JSONObject message, int delta) throws Exception {
+        String title = message.optString("from_name", "");
+        if (title.isEmpty()) title = message.optString("from_email", "New mail");
+        String fallbackBody = delta == 1 ? "You have new mail." : delta + " new messages";
+        String body = message.optString("subject", fallbackBody);
+        MailFlowNativePlugin.postNewMailNotification(context,
+            title.isEmpty() ? "New mail" : title, body.isEmpty() ? fallbackBody : body,
+            message.optString("id", null), message.optString("account_id", null),
+            message.optString("folder", "INBOX"), JSObject.fromJSONObject(message));
+    }
+
+    private static boolean syncOfflineMail(Context context, String host, String cookie, SSLSocketFactory socketFactory) throws Exception {
         String scope = MailFlowOfflineMail.scope(context);
-        if (scope == null) return;
+        if (scope == null) return false;
         MailFlowOfflineMail database = MailFlowOfflineMail.get(context);
         String revision = database.revision(scope);
         JSONObject snapshot;
         try {
-            snapshot = getJson(host + "/api/mail/offline-inbox?native=1&since=" + android.net.Uri.encode(revision), cookie, socketFactory);
+            snapshot = getJson(host + "/api/mail/offline-inbox?native=1&since=" + Uri.encode(revision), cookie, socketFactory);
         } catch (HttpError error) {
             // Older MailFlow servers can still use the unread-count notifications.
-            if (error.status == 404) return;
+            if (error.status == 404) return false;
             if (error.status == 401 || error.status == 423) {
                 if (scope.equals(MailFlowOfflineMail.scope(context))) database.clear();
-                return;
+                return false;
             }
             throw error;
         }
@@ -110,11 +120,13 @@ public class MailFlowBackgroundWorker extends Worker {
                 String token = Tasks.await(FirebaseMessaging.getInstance().getToken(), 8, TimeUnit.SECONDS);
                 if (scope.equals(MailFlowOfflineMail.scope(context))) {
                     request(host + "/api/mail/android-push", cookie, socketFactory, new JSONObject().put("token", token));
+                    return snapshot.optBoolean("pushAlerts");
                 }
             } catch (Exception ignored) {
                 // Polling still works if this installation cannot register with Firebase.
             }
         }
+        return false;
     }
 
     private static JSONObject getLatestUnreadMessage(String host, String cookie, SSLSocketFactory socketFactory) throws Exception {
