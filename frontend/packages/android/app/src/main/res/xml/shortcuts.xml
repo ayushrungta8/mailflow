@@ -9,7 +9,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="mailflow://compose"
-            android:targetPackage="sh.mailflow.app"
+            android:targetPackage="@string/package_name"
             android:targetClass="sh.mailflow.app.MainActivity" />
     </shortcut>
 
@@ -22,7 +22,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="mailflow://sync"
-            android:targetPackage="sh.mailflow.app"
+            android:targetPackage="@string/package_name"
             android:targetClass="sh.mailflow.app.MainActivity" />
     </shortcut>
 </shortcuts>
