@@ -42,6 +42,6 @@ test('authenticates wakes and sends only MailFlow sync data', async (t) => {
   assert.equal(url, 'https://fcm.googleapis.com/v1/projects/t3-private-android/messages:send');
   assert.deepEqual(JSON.parse(body).message, {
     token, data: { type: 'sync_mail' },
-    android: { restricted_package_name: 'sh.mailflow.app', collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' },
+    android: { restricted_package_name: 'sh.mailflow.fork', collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' },
   });
 });
