@@ -1,6 +1,6 @@
 {
   "appId": "sh.mailflow.fork",
-  "appName": "MailFlow Fork",
+  "appName": "MailFlow",
   "webDir": "../dist",
   "android": {
     "path": "android"
