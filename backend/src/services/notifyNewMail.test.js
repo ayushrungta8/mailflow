@@ -26,6 +26,19 @@ describe('new mail Web Push', () => {
       title: 'Alice', body: '2 new messages', icon: '/icon-512.png', badge: '/badge-96.png', url: '/?m=m', unreadCount: 7,
     });
   });
+  it('sends an Android wake for every message with an id in the batch', async () => {
+    notifyNewMail({ userId: 'u', alertMessages: [
+      { id: 'm1', subject: 'One' }, { subject: 'no id' }, { id: 'm2', subject: 'Two' }, { id: 'm3', subject: 'Three' },
+    ], alertCount: 4 });
+    await settle();
+    expect(sendAndroidWake.mock.calls).toEqual([['u', 'm1'], ['u', 'm2'], ['u', 'm3']]);
+  });
+  it('caps Android wakes to the 10 most recent messages with an id', async () => {
+    const alertMessages = Array.from({ length: 12 }, (_, i) => ({ id: `m${i + 1}` }));
+    notifyNewMail({ userId: 'u', alertMessages, alertCount: 12 });
+    await settle();
+    expect(sendAndroidWake.mock.calls).toEqual(Array.from({ length: 10 }, (_, i) => ['u', `m${i + 3}`]));
+  });
   it('preserves upstream quick actions for a single-message notification', async () => {
     notifyNewMail({ userId: 'u', alertMessages: [{ id: 'm', subject: 'Hello' }], alertCount: 1 });
     await settle();

@@ -32,7 +32,7 @@ async function fcmAccess(account) {
   const response = await fetch(oauthUrl, {
     method: 'POST',
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion + '.' + signature }),
-    redirect: 'error', signal: AbortSignal.timeout(8000),
+    redirect: 'manual', signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error('FCM authorization failed');
   const { access_token: token, expires_in: seconds } = await response.json();
@@ -65,20 +65,24 @@ export async function mailflowWake(request, env) {
   }
   let input;
   try { input = JSON.parse(body); } catch { return new Response(null, { status: 400 }); }
-  if (!input || Object.keys(input).length !== 1 || typeof input.token !== 'string'
-    || !/^[A-Za-z0-9_:-]{20,4000}$/.test(input.token)) return new Response(null, { status: 400 });
+  const keys = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : [];
+  if (!keys.length || !keys.every(key => key === 'token' || key === 'messageId')
+    || typeof input.token !== 'string' || !/^[A-Za-z0-9_:-]{20,4000}$/.test(input.token)
+    || ('messageId' in input && (typeof input.messageId !== 'string' || !/^[A-Za-z0-9_.:-]{1,200}$/.test(input.messageId)))) {
+    return new Response(null, { status: 400 });
+  }
+  const data = input.messageId ? { type: 'sync_mail', messageId: input.messageId } : { type: 'sync_mail' };
+  const android = input.messageId
+    ? { restricted_package_name: 'sh.mailflow.fork', priority: 'high', ttl: '3600s' }
+    : { restricted_package_name: 'sh.mailflow.fork', collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' };
   try {
     const account = JSON.parse(env.FCM_SERVICE_ACCOUNT);
     if (account.project_id !== 't3-private-android') return new Response(null, { status: 503 });
     const token = await fcmAccess(account);
     const response = await fetch('https://fcm.googleapis.com/v1/projects/t3-private-android/messages:send', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: {
-        token: input.token,
-        data: { type: 'sync_mail' },
-        android: { restricted_package_name: 'sh.mailflow.fork', collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' },
-      } }),
+      body: JSON.stringify({ message: { token: input.token, data, android } }),
     });
     if (response.ok) return new Response(null, { status: 202 });
     if (response.status === 401) access = undefined;
