@@ -42,16 +42,12 @@ public class MailFlowNotificationActionWorker extends Worker {
         String cookie = CookieManager.getInstance().getCookie(host);
         if (cookie == null || cookie.trim().isEmpty()) return Result.failure();
 
+        ActionRequest spec = requestForAction(action, messageId);
+        if (spec == null) return Result.failure();
+
         try {
             SSLSocketFactory socketFactory = MailFlowClientCertificate.socketFactory(context, host);
-            int status;
-            if (MailFlowNativePlugin.ACTION_DELETE_MESSAGE.equals(action)) {
-                status = request(host + "/api/mail/messages/" + messageId, "DELETE", cookie, null, socketFactory);
-            } else if (MailFlowNativePlugin.ACTION_STAR_MESSAGE.equals(action)) {
-                status = request(host + "/api/mail/messages/" + messageId + "/star", "PATCH", cookie, "{\"starred\":true}", socketFactory);
-            } else {
-                return Result.failure();
-            }
+            int status = request(host + spec.path, spec.method, cookie, spec.body, socketFactory);
 
             if (status < 200 || status >= 300) Log.w(TAG, "Notification action " + action + " got HTTP " + status);
             return resultForStatus(status);
@@ -59,6 +55,32 @@ public class MailFlowNotificationActionWorker extends Worker {
             Log.w(TAG, "Notification action " + action + " failed", error);
             return Result.retry();
         }
+    }
+
+    static final class ActionRequest {
+        final String method;
+        final String path;
+        final String body;
+
+        ActionRequest(String method, String path, String body) {
+            this.method = method;
+            this.path = path;
+            this.body = body;
+        }
+    }
+
+    static ActionRequest requestForAction(String action, String messageId) {
+        if (action == null || messageId == null || messageId.isEmpty()) return null;
+        if (MailFlowNativePlugin.ACTION_DELETE_MESSAGE.equals(action)) {
+            return new ActionRequest("DELETE", "/api/mail/messages/" + messageId, null);
+        }
+        if (MailFlowNativePlugin.ACTION_MARK_READ_MESSAGE.equals(action)) {
+            return new ActionRequest("PATCH", "/api/mail/messages/" + messageId + "/read", "{\"read\":true}");
+        }
+        if (MailFlowNativePlugin.ACTION_STAR_MESSAGE.equals(action)) {
+            return new ActionRequest("PATCH", "/api/mail/messages/" + messageId + "/star", "{\"starred\":true}");
+        }
+        return null;
     }
 
     // The receiver builds its work through this, so a test can check that a tap carries the stamp
