@@ -1483,7 +1483,7 @@ export default function Sidebar() {
         {accounts.filter(a => a.enabled).length >= 2 && (
           <UnifiedNavItem
             view={isUnified && isRoleView(selectedFolder) && !showContacts ? selectedFolder : 'INBOX'}
-            active={isUnified && selectedFolder !== SNOOZED_FOLDER && !isScheduledView && !showContacts}
+            active={isUnified && (selectedFolder === 'INBOX' || isRoleView(selectedFolder)) && !showContacts}
             collapsed={sidebarCollapsed}
             badge={unreadCounts.total}
             badgeStale={!unreadCounts.complete}
