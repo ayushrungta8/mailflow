@@ -21,18 +21,23 @@ function _applyServerCounts(counts) {
   useStore.getState().setUnreadCounts(counts);
 }
 
-async function _forwardNativeNewMailNotification(notification, latest, t) {
+async function _forwardNativeNewMailNotification(notification, alertMessages, t) {
   await installCapacitorNativeBridge();
-  if (window.mailflowNative?.platform === 'android' && latest.id !== notification.messageId) {
-    // Match the message chosen by the server push so Android can deduplicate the two alerts.
-    notification = {
-      ...notification,
-      title: latest.fromName || latest.fromEmail || t('notifications.newMessage'),
-      body: latest.subject || t('common.noSubject'),
-      folder: latest.folder || notification.folder,
-      messageId: latest.id,
-      message: latest,
-    };
+  if (window.mailflowNative?.platform === 'android') {
+    // Post each alert message so Android can show one notification per message and
+    // deduplicate against the server push by messageId.
+    for (const msg of alertMessages.filter(msg => msg?.id)) {
+      window.mailflowNative?.notifications?.showNewMail?.({
+        title: msg.fromName || msg.fromEmail || t('notifications.newMessage'),
+        body: msg.subject || t('common.noSubject'),
+        count: notification.count,
+        accountId: notification.accountId,
+        folder: msg.folder || notification.folder,
+        messageId: msg.id,
+        message: msg,
+      }).catch(() => {});
+    }
+    return;
   }
   window.mailflowNative?.notifications?.showNewMail?.({
     title: notification.title,
@@ -202,7 +207,7 @@ export function useWebSocket() {
             playNotificationSound(notificationSound, customSoundDataUrl);
           }
 
-          _forwardNativeNewMailNotification(notification, alertMessages.at(-1), t);
+          _forwardNativeNewMailNotification(notification, alertMessages, t);
         }
 
         if (messages && messages.length > 0) {

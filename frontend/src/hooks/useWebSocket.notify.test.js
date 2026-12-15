@@ -56,3 +56,39 @@ test('an alert for filed mail shows, for its own folder, with no new inbox mail 
     api.getUnreadCounts = original;
   }
 });
+
+test('forwards every alert message to Android native notifications', async () => {
+  const root = createRoot(document.getElementById('root'));
+  const shown = [];
+  const previousNative = window.mailflowNative;
+  window.mailflowNative = {
+    platform: 'android',
+    notifications: { showNewMail: async (notification) => { shown.push(notification); } },
+  };
+  useStore.getState().setAccounts([{ id: 'a', enabled: true }]);
+  useStore.setState({ notifications: [], selectedAccountId: 'a', selectedFolder: 'INBOX' });
+  const original = api.getUnreadCounts;
+  api.getUnreadCounts = async () => ({ byAccount: {}, snapshots: {} });
+  try {
+    await React.act(async () => { root.render(React.createElement(App)); });
+    const alertMessages = [
+      { id: 'm1', folder: 'INBOX', fromName: 'Alice', subject: 'One' },
+      { id: 'm2', folder: 'INBOX', fromEmail: 'bob@example.com', subject: 'Two' },
+      { id: 'm3', folder: 'INBOX', fromName: 'Carol', subject: 'Three' },
+      { id: 'm4', folder: 'INBOX', fromName: 'Dave', subject: 'Four' },
+    ];
+    await React.act(async () => socket.onmessage({ data: JSON.stringify({ type: 'new_messages', accountId: 'a',
+      folder: 'INBOX', messages: alertMessages, count: 4, alertMessages, alertCount: 4 }) }));
+    assert.equal(shown.length, 4);
+    assert.deepEqual(shown.map(n => n.messageId), ['m1', 'm2', 'm3', 'm4']);
+    assert.equal(shown[0].title, 'Alice');
+    assert.equal(shown[1].title, 'bob@example.com');
+    assert.equal(shown[1].body, 'Two');
+    assert.equal(shown[2].folder, 'INBOX');
+    assert.deepEqual(shown[0].message, alertMessages[0]);
+  } finally {
+    await React.act(async () => root.unmount());
+    api.getUnreadCounts = original;
+    window.mailflowNative = previousNative;
+  }
+});
