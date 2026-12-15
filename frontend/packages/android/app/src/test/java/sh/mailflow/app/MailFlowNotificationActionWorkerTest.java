@@ -43,6 +43,23 @@ public class MailFlowNotificationActionWorkerTest {
     }
 
     @Test
+    public void notificationActionsMapToTheirApiRequests() {
+        MailFlowNotificationActionWorker.ActionRequest markRead =
+            MailFlowNotificationActionWorker.requestForAction(MailFlowNativePlugin.ACTION_MARK_READ_MESSAGE, "m1");
+        assertEquals("PATCH", markRead.method);
+        assertEquals("/api/mail/messages/m1/read", markRead.path);
+        assertEquals("{\"read\":true}", markRead.body);
+
+        MailFlowNotificationActionWorker.ActionRequest delete =
+            MailFlowNotificationActionWorker.requestForAction(MailFlowNativePlugin.ACTION_DELETE_MESSAGE, "m1");
+        assertEquals("DELETE", delete.method);
+        assertEquals("/api/mail/messages/m1", delete.path);
+        assertEquals(null, delete.body);
+
+        assertEquals(null, MailFlowNotificationActionWorker.requestForAction("unknown", "m1"));
+    }
+
+    @Test
     public void aTapIsStampedButWorkQueuedByEarlierBuildsIsStale() {
         long now = 1_800_000_000_000L;
         Data tap = MailFlowNotificationActionWorker.tapInput(MailFlowNativePlugin.ACTION_DELETE_MESSAGE, "m1", now);
