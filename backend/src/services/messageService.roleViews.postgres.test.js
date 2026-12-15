@@ -24,7 +24,7 @@ describe.skipIf(!process.env.MAILFLOW_TEST_DATABASE_URL)('Sent, Drafts and Archi
     await database.query(`
       CREATE TEMP TABLE email_accounts (id uuid, user_id text, enabled boolean,
         include_in_unified_inbox boolean, name text, email_address text, color text,
-        folder_mappings jsonb);
+        folder_mappings jsonb, imap_host text);
       CREATE TEMP TABLE folders (account_id uuid, path text, name text, delimiter text,
         special_use text, no_select boolean DEFAULT false,
         total_count integer DEFAULT 0, unread_count integer DEFAULT 0);
