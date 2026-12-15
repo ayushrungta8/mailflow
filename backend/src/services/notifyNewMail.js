@@ -7,7 +7,9 @@ import { sendAndroidWake } from './androidPush.js';
 // Called only for alert-eligible INBOX arrivals. Delivery never blocks mail sync.
 export function notifyNewMail({ userId, accountName, alertMessages, alertCount }) {
   const latest = alertMessages[alertMessages.length - 1];
-  sendAndroidWake(userId, latest.id).catch(() => console.warn('Android mail push unavailable'));
+  for (const msg of alertMessages.filter(msg => msg?.id).slice(-10)) {
+    sendAndroidWake(userId, msg.id).catch(() => console.warn('Android mail push unavailable'));
+  }
   // Each channel starts independently; webhook failures must never delay Web Push.
   notifyWebhook({ userId, accountName, count: alertCount, latest })
     .catch(() => console.warn('Webhook notification unavailable'));

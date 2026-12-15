@@ -44,4 +44,11 @@ test('authenticates wakes and sends only MailFlow sync data', async (t) => {
     token, data: { type: 'sync_mail' },
     android: { restricted_package_name: 'sh.mailflow.fork', collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' },
   });
+  const messageId = 'f1f00d01-2345-6789-abcd-0123456789ab';
+  assert.equal((await call({ token, messageId })).status, 202);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(JSON.parse(requests[2][1].body).message, {
+    token, data: { type: 'sync_mail', messageId },
+    android: { restricted_package_name: 'sh.mailflow.fork', priority: 'high', ttl: '3600s' },
+  });
 });

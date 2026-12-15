@@ -1,26 +1,23 @@
-import { GoogleAuth } from 'google-auth-library';
 import { sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { query } from './db.js';
-
-const auth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/firebase.messaging'] });
 
 export function androidPushEnabled() {
   return Boolean(relayConfigured() || process.env.MAILFLOW_FCM_PROJECT_ID);
 }
 
 export function androidPushAlertsEnabled() {
-  return !relayConfigured() && Boolean(process.env.MAILFLOW_FCM_PROJECT_ID);
+  return androidPushEnabled();
 }
 
 function relayConfigured() {
   return Boolean(process.env.MAILFLOW_ANDROID_RELAY_URL && process.env.MAILFLOW_ANDROID_RELAY_KEY_FILE);
 }
 
-async function relayWake(token, signingKey) {
+async function relayWake(token, signingKey, messageId) {
   const url = new URL(process.env.MAILFLOW_ANDROID_RELAY_URL);
   if (url.protocol !== 'https:') throw new Error('Android relay requires HTTPS');
-  const body = JSON.stringify({ token });
+  const body = JSON.stringify(messageId ? { token, messageId } : { token });
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = sign('sha256', Buffer.from(timestamp + '\n' + body), {
     key: signingKey, dsaEncoding: 'ieee-p1363',
@@ -40,7 +37,11 @@ export async function sendAndroidWake(userId, messageId) {
   `, [userId]);
   if (!rows.length) return;
   const signingKey = relayConfigured() ? await readFile(process.env.MAILFLOW_ANDROID_RELAY_KEY_FILE) : null;
-  const accessToken = signingKey ? null : await auth.getAccessToken();
+  const accessToken = signingKey
+    ? null
+    : await new (await import('google-auth-library')).GoogleAuth({
+      scopes: ['https://www.googleapis.com/auth/firebase.messaging'],
+    }).getAccessToken();
   const project = encodeURIComponent(process.env.MAILFLOW_FCM_PROJECT_ID || '');
   // An alert identifies a stored row. Sender and subject are fetched over the
   // authenticated MailFlow connection. Collapsing sync-only wakes is safe.
@@ -51,7 +52,7 @@ export async function sendAndroidWake(userId, messageId) {
     : { collapse_key: 'mailflow-sync', priority: 'normal', ttl: '3600s' };
   for (const { token } of rows) {
     try {
-      const response = signingKey ? await relayWake(token, signingKey) : await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`, {
+      const response = signingKey ? await relayWake(token, signingKey, messageId) : await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(10_000),
