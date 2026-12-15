@@ -20,6 +20,7 @@ public class MailFlowNotificationActionReceiver extends BroadcastReceiver {
         if (messageId == null || messageId.isEmpty()) return;
         if (!MailFlowNativePlugin.isTrustedNativeIntent(context, intent)) return;
         if (!MailFlowNativePlugin.ACTION_DELETE_MESSAGE.equals(action)
+            && !MailFlowNativePlugin.ACTION_MARK_READ_MESSAGE.equals(action)
             && !MailFlowNativePlugin.ACTION_STAR_MESSAGE.equals(action)) return;
 
         int notificationId = intent.getIntExtra("notificationId", -1);
