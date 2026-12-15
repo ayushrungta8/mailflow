@@ -595,8 +595,8 @@ function MailboxList() {
                 if (!loaded[accountId]) api.getFolders(accountId).then(list => setFolders(accountId, list)).catch(() => {});
               });
             }
-            const toSync = (combinedMailbox
-              ? (data.mailboxSources ?? []).map(({ accountId, folder: path }) => ({ accountId, path }))
+            const toSync = (data.mailboxSources
+              ? data.mailboxSources.map(({ accountId, folder: path }) => ({ accountId, path }))
               : selectedAccountId || !isRoleView(selectedFolder)
               ? [{ accountId: selectedAccountId, path: selectedFolder }]
               : data.roleFolders ?? []
@@ -3190,6 +3190,7 @@ function MailboxList() {
               placeholder={t('messageList.search')}
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
+              onKeyDown={leaveSearchOnEscape}
               style={{
                 width: '100%', minHeight: 44, padding: '8px 36px 8px 36px',
                 background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
