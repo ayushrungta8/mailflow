@@ -60,6 +60,7 @@ public class MailFlowNativePlugin extends Plugin {
     static final String ACTION_OPEN_MESSAGE = "sh.mailflow.app.OPEN_MESSAGE";
     static final String ACTION_REPLY_MESSAGE = "sh.mailflow.app.REPLY_MESSAGE";
     static final String ACTION_DELETE_MESSAGE = "sh.mailflow.app.DELETE_MESSAGE";
+    static final String ACTION_MARK_READ_MESSAGE = "sh.mailflow.app.MARK_READ_MESSAGE";
     static final String ACTION_STAR_MESSAGE = "sh.mailflow.app.STAR_MESSAGE";
     static final String ACTION_COMPOSE = "sh.mailflow.app.COMPOSE";
     static final String ACTION_SYNC = "sh.mailflow.app.SYNC";
@@ -409,10 +410,10 @@ public class MailFlowNativePlugin extends Plugin {
             folder,
             message
         );
-        PendingIntent starPendingIntent = messageActionPendingIntent(
+        PendingIntent markReadPendingIntent = messageActionPendingIntent(
             context,
             notificationId,
-            ACTION_STAR_MESSAGE,
+            ACTION_MARK_READ_MESSAGE,
             messageId,
             accountId,
             folder,
@@ -427,7 +428,7 @@ public class MailFlowNativePlugin extends Plugin {
             .setContentIntent(pendingIntent)
             .addAction(R.mipmap.ic_launcher, "Reply", replyPendingIntent)
             .addAction(R.mipmap.ic_launcher, "Delete", deletePendingIntent)
-            .addAction(R.mipmap.ic_launcher, "Star", starPendingIntent)
+            .addAction(R.mipmap.ic_launcher, "Mark as read", markReadPendingIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT);
 
@@ -478,7 +479,9 @@ public class MailFlowNativePlugin extends Plugin {
     }
 
     private static PendingIntent messageActionPendingIntent(Context context, int notificationId, String action, String messageId, String accountId, String folder, JSObject message) {
-        boolean backgroundAction = ACTION_DELETE_MESSAGE.equals(action) || ACTION_STAR_MESSAGE.equals(action);
+        boolean backgroundAction = ACTION_DELETE_MESSAGE.equals(action)
+            || ACTION_MARK_READ_MESSAGE.equals(action)
+            || ACTION_STAR_MESSAGE.equals(action);
         Intent intent = new Intent(
             context,
             backgroundAction ? MailFlowNotificationActionReceiver.class : MainActivity.class
@@ -529,6 +532,7 @@ public class MailFlowNativePlugin extends Plugin {
         return ACTION_OPEN_MESSAGE.equals(action)
             || ACTION_REPLY_MESSAGE.equals(action)
             || ACTION_DELETE_MESSAGE.equals(action)
+            || ACTION_MARK_READ_MESSAGE.equals(action)
             || ACTION_STAR_MESSAGE.equals(action)
             || ACTION_COMPOSE.equals(action)
             || ACTION_SYNC.equals(action)
