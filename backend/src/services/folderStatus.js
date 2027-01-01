@@ -32,6 +32,20 @@ export function validFolderStatus(s) {
     /^(?:[1-9][0-9]*)$/.test(String(s.uidValidity));
 }
 
+export const QUIET_FOLDER_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const QUIET_FOLDER_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const STATUS_VERIFY_INTERVAL_MS = 15 * 60 * 1000;
+
+export function isQuietFolder(row, now = Date.now()) {
+  const path = String(row?.path || '');
+  if (!path || path.toUpperCase() === 'INBOX') return false;
+  if (row.special_use) return false;
+  if (path.toLowerCase().startsWith('[gmail]/')) return false;
+  if (!row.newest_date) return false;
+  const newest = new Date(row.newest_date).getTime();
+  return Number.isFinite(newest) && now - newest > QUIET_FOLDER_AGE_MS;
+}
+
 export function folderNeedsSync(row, s, now = Date.now()) {
   if (!row.status_synced_at) return true;
   if (String(row.status_synced_uid_validity) !== String(s.uidValidity)) return true;
@@ -41,8 +55,10 @@ export function folderNeedsSync(row, s, now = Date.now()) {
   if (Number(row.cached_total) !== s.messages || Number(row.cached_unread) !== s.unseen) return true;
   if (s.highestModseq != null && String(row.status_synced_modseq) !== String(s.highestModseq)) return true;
   // UIDNEXT cannot detect expunges/flags, and equal counts cannot prove equal UID sets.
-  // Periodically verify membership even with CONDSTORE (repairs old cache holes too).
-  return now - new Date(row.status_synced_at).getTime() >= 15 * 60000;
+  // Periodically verify membership even with CONDSTORE (repairs old cache holes too). A quiet
+  // folder has no recent local mail to swap through, so one check a day is enough.
+  const verifyMs = isQuietFolder(row, now) ? QUIET_FOLDER_INTERVAL_MS : STATUS_VERIFY_INTERVAL_MS;
+  return now - new Date(row.status_synced_at).getTime() >= verifyMs;
 }
 
 export async function observeFolder(client, accountId, path) {
@@ -151,6 +167,7 @@ export class FolderStatusMonitor {
     if (pending && !pending.size) this.changedFolders.delete(account.id);
     try {
       const { rows } = await query(`SELECT f.*,
+        (SELECT max(m.date) FROM messages m WHERE m.account_id=f.account_id AND m.folder=f.path AND NOT m.is_deleted) AS newest_date,
         (SELECT count(*) FROM messages m WHERE m.account_id=f.account_id AND m.folder=f.path AND NOT m.is_deleted) AS cached_total,
         (SELECT count(*) FROM messages m WHERE m.account_id=f.account_id AND m.folder=f.path AND NOT m.is_deleted AND NOT m.is_read) AS cached_unread
         FROM folders f WHERE f.account_id=$1 AND NOT f.no_select

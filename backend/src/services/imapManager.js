@@ -1,5 +1,5 @@
 import { notifyMessageRowsDeleted } from './messageRowsDeleted.js';
-import { FolderStatusMonitor, checkpointFolderStatus } from './folderStatus.js';
+import { FolderStatusMonitor, checkpointFolderStatus, isQuietFolder, QUIET_FOLDER_INTERVAL_MS } from './folderStatus.js';
 import { extractImapError } from './imapError.js';
 import { recordUnfetchable, suppressedUids, clearUnfetchable, hasRealGap, UNFETCHABLE_ATTEMPT_THRESHOLD, UNFETCHABLE_RETRY_AFTER_MS } from './unfetchableUids.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -3058,6 +3058,17 @@ export async function noteDraftsChanged(mgr, account, folder) {
   }
 }
 
+// Deterministic offset within the quiet-folder interval, so a restart spreads old label folders
+// across the next 24 hours instead of checking every one on the first reconcile.
+function quietFolderOffset(key) {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % QUIET_FOLDER_INTERVAL_MS;
+}
+
 export class ImapManager {
   constructor(wss) {
     this.wss = wss;
@@ -3133,7 +3144,9 @@ export class ImapManager {
     this.snippetStructureFirst = new Set(); // accountId: the server refuses guessed body parts (Proton Mail Bridge, #768)
     this.snippetBackoff = new Map();        // imap_host -> { failures, until } circuit breaker (host-level: a per-host connection limit hits every account on that host, so back them all off together)
     this.lastUserActivity = new Map();      // accountId -> ms timestamp of last live body fetch
-    this.syncTickCount = new Map(); // accountId -> successful sync ticks (for reconcile scheduling)
+    this.syncTickCount = new Map(); // accountId -> successful sync ticks
+    this.lastReconcileAt = new Map(); // accountId -> ms timestamp of last periodic reconcile
+    this._quietFolderCheckedAt = new Map(); // `${accountId}\0${folder}` -> ms of last trusted check
     this.lastSyncOkAt = new Map(); // accountId -> ms timestamp of last successful sync tick (staleness detection)
     this._flagDebounceTimers   = new Map(); // accountId -> debounce timer for flag-change syncs
     this._expungeDebounceTimers = new Map(); // accountId -> debounce timer for expunge reconciles
@@ -4372,9 +4385,11 @@ export class ImapManager {
         });
       }
 
-      // Reconcile remote deletes every 10 successful ticks (~10 min at 60 s interval).
-      // Uses a pooled connection so it never blocks the sync client.
-      if (ticks % 10 === 0) {
+      // Reconcile remote deletes at most every 10 minutes of wall clock per account, independent
+      // of the user's sync interval. Uses a pooled connection so it never blocks the sync client.
+      const reconcileNow = Date.now();
+      if (reconcileNow - (this.lastReconcileAt.get(account.id) || 0) >= 10 * 60 * 1000) {
+        this.lastReconcileAt.set(account.id, reconcileNow);
         setImmediate(() => {
           this.reconcileDeletes(syncAccount).catch(err =>
             console.error(`Reconcile error for ${logAccount(syncAccount)}:`, err.message)
@@ -9085,11 +9100,39 @@ export class ImapManager {
 
     const folders = folderResult.rows.map(r => r.folder);
 
+    // Quiet folders are old label folders with nothing recent in them. Fetch their newest
+    // stored date from the non-deleted list index rather than scanning the messages table.
+    const quietFolders = new Set();
+    const metaResult = await query(
+      `SELECT f.path, f.special_use,
+        (SELECT max(m.date) FROM messages m
+          WHERE m.account_id = f.account_id AND m.folder = f.path AND NOT m.is_deleted) AS newest_date
+       FROM folders f WHERE f.account_id = $1 AND f.path = ANY($2::text[])`,
+      [account.id, folders]
+    );
+    const reconcileNow = Date.now();
+    for (const row of metaResult.rows) {
+      if (isQuietFolder(row, reconcileNow)) quietFolders.add(row.path);
+    }
+    const quietState = this._quietFolderCheckedAt ||= new Map();
+
     // Phase 1 — fetch server UID sets for each folder (IMAP only, inside withFreshClient).
     const serverUidsByFolder = new Map(); // folder -> Set<number>
     try {
       await withFreshClient(account, async (client) => {
         for (const folder of folders) {
+          let quietKey = null;
+          if (quietFolders.has(folder)) {
+            quietKey = `${account.id}\0${folder}`;
+            let checkedAt = quietState.get(quietKey);
+            if (checkedAt == null) {
+              // Spread a restart's first quiet-folder checks across the next day so 89 old
+              // label folders cannot all issue SELECT + UID SEARCH at once.
+              checkedAt = reconcileNow - QUIET_FOLDER_INTERVAL_MS + quietFolderOffset(quietKey);
+              quietState.set(quietKey, checkedAt);
+            }
+            if (reconcileNow - checkedAt < QUIET_FOLDER_INTERVAL_MS) continue;
+          }
           let serverUids;
           try {
             const lock = await client.getMailboxLock(folder);
@@ -9134,6 +9177,7 @@ export class ImapManager {
             continue;
           }
           serverUidsByFolder.set(folder, new Set(serverUids));
+          if (quietKey) quietState.set(quietKey, Date.now());
         }
       });
     } catch (err) {

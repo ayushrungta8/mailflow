@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 vi.mock('./db.js', () => ({ query: vi.fn() }));
 import { query } from './db.js';
-import { validFolderStatus, observeFolder, folderNeedsSync, checkpointFolderStatus, publicFolderCounts, FolderStatusMonitor, folderStaleMs, STATUS_FOLDER_BATCH, STATUS_STALE_MS } from './folderStatus.js';
+import { validFolderStatus, observeFolder, folderNeedsSync, checkpointFolderStatus, publicFolderCounts, FolderStatusMonitor, folderStaleMs, STATUS_FOLDER_BATCH, STATUS_STALE_MS, isQuietFolder, QUIET_FOLDER_INTERVAL_MS } from './folderStatus.js';
 const good = { messages: 10, unseen: 3, uidNext: 42, uidValidity: 8n, highestModseq: 9007199254740993n };
 beforeEach(() => { query.mockReset(); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -86,6 +86,44 @@ describe('completed sync checkpoints', () => {
   it('does not present cache counts as verified server counts', () => {
     expect(publicFolderCounts({ total_count: 10, unread_count: 4 }, 0)).toMatchObject({ total_count: null, unread_count: null, cached_total_count: 10, counts_known: false, counts_stale: true });
     expect(publicFolderCounts({ server_counts_at: new Date(0), server_total_count: '0', server_unread_count: '0', status_error: 'offline' }, 1)).toMatchObject({ unread_count: 0, counts_known: true, counts_stale: true });
+  });
+});
+
+describe('quiet folders', () => {
+  const now = Date.UTC(2027, 0, 1);
+  const old = new Date(now - 31 * 86400000).toISOString();
+  const recent = new Date(now - 29 * 86400000).toISOString();
+  it('classifies old label folders, but never INBOX, special-use folders, Gmail namespaces or recent ones', () => {
+    expect(isQuietFolder({ path: 'Old/Label', newest_date: old }, now)).toBe(true);
+    expect(isQuietFolder({ path: 'INBOX', newest_date: old }, now)).toBe(false);
+    expect(isQuietFolder({ path: 'Old/Label', special_use: '\\Archive', newest_date: old }, now)).toBe(false);
+    expect(isQuietFolder({ path: '[Gmail]/All Mail', newest_date: old }, now)).toBe(false);
+    expect(isQuietFolder({ path: '[gmail]/Old', newest_date: old }, now)).toBe(false);
+    expect(isQuietFolder({ path: 'Old/Label', newest_date: recent }, now)).toBe(false);
+    expect(isQuietFolder({ path: 'Old/Label' }, now)).toBe(false);
+  });
+  it('re-verifies a quiet folder only after 24 hours, while other changes stay immediate', () => {
+    const quietRow = { status_synced_at: new Date(now - 60000), status_synced_uid_validity: '8', status_synced_uid_next: '42',
+      status_synced_modseq: '9007199254740993', cached_total: '10', cached_unread: '3',
+      path: 'Old/Label', newest_date: old };
+    expect(folderNeedsSync(quietRow, good, now)).toBe(false);
+    expect(folderNeedsSync(quietRow, { ...good, uidNext: 43 }, now)).toBe(true);
+    expect(folderNeedsSync(quietRow, { ...good, messages: 9 }, now)).toBe(true);
+    expect(folderNeedsSync(quietRow, good, now + QUIET_FOLDER_INTERVAL_MS)).toBe(true);
+    expect(folderNeedsSync({ ...quietRow, path: 'Old/Label', newest_date: recent }, good, now + 16 * 60000)).toBe(true);
+  });
+  it('asks the status query for the newest date from the partial list index', async () => {
+    query.mockImplementation(async sql => sql.includes('SELECT f.*')
+      ? { rows: [{ path: 'Old/Label', newest_date: old }] }
+      : sql.includes('nextval') ? { rows: [{ revision: '1', started_at: new Date(0) }] } : { rows: [{ id: 'f' }] });
+    const monitor = new FolderStatusMonitor({
+      withClient: async (_a, fn) => fn({ status: async () => good }),
+      enqueueSync: vi.fn().mockReturnValue(true), broadcast: vi.fn(),
+    });
+    await monitor.refresh({ id: 'a' });
+    const [sql] = query.mock.calls.find(([text]) => text.includes('SELECT f.*'));
+    expect(sql).toContain('max(m.date)');
+    expect(sql).toContain('NOT m.is_deleted');
   });
 });
 describe('bounded background monitor', () => {

@@ -6685,6 +6685,140 @@ describe('reconcileDeletes — SEARCH result vs mailbox.exists (#472)', () => {
   });
 });
 
+describe('reconcileDeletes quiet folders and wall-clock schedule', () => {
+  let seq = 0;
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    getConnectionPolicy.mockResolvedValue({ allowPrivateHosts: true, allowInsecureTls: true });
+    resolveForConnection.mockResolvedValue({ host: '127.0.0.1', addresses: ['127.0.0.1'], servername: null });
+  });
+  afterEach(() => { vi.restoreAllMocks(); ImapFlow.mockReset(); });
+
+  function arrange(folderMeta, { untrusted = () => false } = {}) {
+    const account = { id: `acct-quiet-${++seq}`, user_id: 'u1', imap_host: 'imap.example.test', email_address: 'x@example.test' };
+    const mgr = new ImapManager({ clients: new Set() });
+    vi.spyOn(mgr, '_isMoveUidGuarded').mockReturnValue(false);
+    const lockCalls = [];
+    ImapFlow.mockImplementation(function () {
+      const client = new EventEmitter();
+      client.usable = true;
+      client.connect = vi.fn(() => Promise.resolve());
+      client.logout = vi.fn(() => Promise.resolve());
+      client.close = vi.fn();
+      client.noop = vi.fn(() => Promise.resolve());
+      client.getMailboxLock = vi.fn(async (path) => {
+        lockCalls.push(path);
+        client.mailbox = { path, exists: 1 };
+        return { release: vi.fn() };
+      });
+      client.search = vi.fn(async () => untrusted(client.mailbox.path) ? [] : [1]);
+      return client;
+    });
+    query.mockReset();
+    query.mockImplementation(async (sql) => {
+      if (sql.includes('SELECT DISTINCT m.folder')) return { rows: Object.keys(folderMeta).map(folder => ({ folder })) };
+      if (sql.includes('SELECT f.path, f.special_use')) {
+        return { rows: Object.entries(folderMeta).map(([path, meta]) => ({ path, ...meta })) };
+      }
+      if (sql.includes('SELECT uid FROM messages')) return { rows: [] };
+      return { rows: [], rowCount: 0 };
+    });
+    return { mgr, account, lockCalls };
+  }
+
+  it('includes a quiet folder at most once per 24 hours while INBOX keeps checking', async () => {
+    let now = Date.UTC(2027, 0, 1);
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const oldDate = new Date(now - 31 * 86400000).toISOString();
+    const recentDate = new Date(now - 3600000).toISOString();
+    const { mgr, account, lockCalls } = arrange({
+      INBOX: { special_use: null, newest_date: recentDate },
+      'Old/Label': { special_use: null, newest_date: oldDate },
+    });
+    await mgr.reconcileDeletes(account);
+    now += 24 * 3600000;
+    lockCalls.length = 0;
+    await mgr.reconcileDeletes(account);
+    expect(lockCalls).toEqual(expect.arrayContaining(['INBOX', 'Old/Label']));
+    lockCalls.length = 0;
+    now += 3600000;
+    await mgr.reconcileDeletes(account);
+    expect(lockCalls).toContain('INBOX');
+    expect(lockCalls).not.toContain('Old/Label');
+  });
+
+  it('marks a quiet folder done only after its UID list was obtained and trusted', async () => {
+    let now = Date.UTC(2027, 0, 1);
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const oldDate = new Date(now - 31 * 86400000).toISOString();
+    let reject = true;
+    const { mgr, account, lockCalls } = arrange(
+      { 'Old/Label': { special_use: null, newest_date: oldDate } },
+      { untrusted: () => reject },
+    );
+    await mgr.reconcileDeletes(account);
+    now += 24 * 3600000;
+    lockCalls.length = 0;
+    await mgr.reconcileDeletes(account);
+    expect(lockCalls).toEqual(['Old/Label']);
+    lockCalls.length = 0;
+    reject = false;
+    now += 3600000;
+    await mgr.reconcileDeletes(account);
+    expect(lockCalls).toEqual(['Old/Label']);
+    lockCalls.length = 0;
+    now += 3600000;
+    await mgr.reconcileDeletes(account);
+    expect(lockCalls).toEqual([]);
+  });
+
+  it('staggers a restart\'s first quiet-folder checks across the day', async () => {
+    let now = Date.UTC(2027, 0, 1);
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const oldDate = new Date(now - 31 * 86400000).toISOString();
+    const folderMeta = {};
+    for (let i = 0; i < 40; i += 1) folderMeta[`Old/Label${i}`] = { special_use: null, newest_date: oldDate };
+    const { mgr, account, lockCalls } = arrange(folderMeta);
+    await mgr.reconcileDeletes(account);
+    expect(lockCalls.length).toBeLessThan(40);
+    now += 24 * 3600000;
+    lockCalls.length = 0;
+    await mgr.reconcileDeletes(account);
+    expect(lockCalls).toHaveLength(40);
+  });
+
+  it('runs periodic reconcile at most every 10 minutes of wall clock', async () => {
+    let now = Date.UTC(2027, 0, 1);
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const acct = { id: 'acct-periodic-reconcile', user_id: 'u1', imap_host: 'imap.example.test', imap_port: 993, imap_tls: true };
+    const mgr = new ImapManager(null);
+    for (const key of ['_folderStatusTimer', '_healthCheckTimer', '_snippetSchedulerTimer', '_stalenessCheckTimer', '_flagPushReconcilerTimer']) clearInterval(mgr[key]);
+    mgr.connections.set(acct.id, { usable: true, close: vi.fn(), logout: vi.fn(async () => {}), noop: vi.fn(async () => true) });
+    mgr.lastFolderSyncAt.set(acct.id, now);
+    query.mockReset();
+    query.mockImplementation(async sql => {
+      if (sql.startsWith('SELECT * FROM email_accounts')) return { rows: [{ ...acct, enabled: true }] };
+      return { rows: [], rowCount: 0 };
+    });
+    mgr.syncMessages = vi.fn().mockResolvedValue({});
+    const reconcile = vi.spyOn(mgr, 'reconcileDeletes').mockResolvedValue();
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    await mgr._syncTick(acct);
+    await flush();
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    now += 5 * 60000;
+    await mgr._syncTick(acct);
+    await flush();
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    now += 5 * 60000;
+    await mgr._syncTick(acct);
+    await flush();
+    expect(reconcile).toHaveBeenCalledTimes(2);
+  });
+});
+
 // ── setFlag over the persistent IDLE connection (#474 round 4) ───────────────────────────
 //
 // The reporter's open tab retried one mark-read into a fresh refused LOGIN every few
