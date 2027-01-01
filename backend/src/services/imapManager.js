@@ -7478,6 +7478,25 @@ export class ImapManager {
     }
   }
 
+  // UIDs in All Mail of what Gmail itself files as promotions or social. Null when the server
+  // has no Gmail search or no All Mail folder.
+  async listBulkMail(account) {
+    return this._withBodySyncSession(account, async (client) => {
+      if (!client.capabilities?.has?.('X-GM-EXT-1')) return null;
+      const path = (await client.list()).find(box => box.specialUse === '\\All')?.path;
+      if (!path) return null;
+      const lock = await client.getMailboxLock(path, { readOnly: true });
+      try {
+        const uids = await client.search({ gmraw: 'category:promotions OR category:social' }, { uid: true });
+        // imapflow answers false, not an error, for a search the server refused.
+        if (!Array.isArray(uids)) throw new Error('Gmail category search failed');
+        return { path, uidValidity: String(client.mailbox.uidValidity), uids };
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
   // Uses a fresh connection to avoid lock contention with sync connection.
   // Auto-retries once on transient connection errors (stale pool connection, NAT
   // timeout, half-open TCP, etc.) so a single click is enough in all common cases.

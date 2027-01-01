@@ -11,6 +11,8 @@ const BODY_DOWNLOAD_WINDOW_MS = 24 * 60 * 60 * 1000;
 const POOL_BUSY_PAUSE_MS = 5_000;
 const MIN_REFUSAL_PAUSE_MS = 60_000;
 const DEFAULT_ERROR_PAUSE_MS = 60_000;
+const BULK_SKIP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const BULK_SKIP_RETRY_MS = 60 * 60 * 1000;
 
 let imapManager = null;
 let downloadBudgetBytes = BODY_DOWNLOAD_BUDGET_BYTES;
@@ -19,6 +21,7 @@ const pendingWakes = new Set();
 const retryAccountAfter = new Map();
 const downloadWindows = new Map(); // accountId -> { events: [{ at, bytes }], head, total }
 const budgetLogged = new Set();
+const bulkSkipAfter = new Map(); // accountId -> when to ask for promotional mail again
 
 function pruneDownloads(accountId, now) {
   const state = downloadWindows.get(accountId);
@@ -107,6 +110,39 @@ async function reuseProviderBody(message) {
   return result.rowCount > 0;
 }
 
+// Old mail the provider files as promotions or social is left out of the backlog: its lease never
+// ends, so it stays listed and searchable and is downloaded only when opened (the body route
+// lifts an infinite lease). The list names All Mail UIDs; every label's copy of those messages is
+// matched through provider_msgid, and only while the folder still has the UIDVALIDITY it was
+// read under.
+async function skipBulkBacklog(account) {
+  if (bulkSkipAfter.get(account.id) > Date.now()) return;
+  bulkSkipAfter.set(account.id, Date.now() + BULK_SKIP_RETRY_MS);
+  try {
+    const bulk = await imapManager.listBulkMail(account);
+    if (bulk?.uids.length) {
+      const { rowCount } = await query(`
+        WITH bulk AS (
+          SELECT DISTINCT listed.provider_msgid FROM messages AS listed
+          JOIN folders ON folders.account_id = listed.account_id AND folders.path = listed.folder
+          WHERE listed.account_id = $1 AND listed.folder = $2 AND folders.uid_validity::text = $3
+            AND listed.uid = ANY($4::bigint[]) AND listed.provider_msgid IS NOT NULL
+        )
+        UPDATE messages AS message SET body_sync_after = 'infinity'
+        FROM bulk
+        WHERE message.account_id = $1 AND message.provider_msgid = bulk.provider_msgid
+          AND message.body_html IS NULL AND message.body_text IS NULL AND message.body_synced_at IS NULL
+          AND message.body_sync_requested_at IS NULL AND message.date < NOW() - interval '2 days'
+          AND (message.body_sync_after IS NULL OR message.body_sync_after <= NOW())
+      `, [account.id, bulk.path, bulk.uidValidity, bulk.uids]);
+      console.log(`Message body backlog for account ${account.id}: left out ${rowCount} promotional or social rows until they are opened`);
+    }
+    bulkSkipAfter.set(account.id, Date.now() + BULK_SKIP_INTERVAL_MS);
+  } catch (error) {
+    console.warn('Could not leave promotional mail out of the body backlog, retrying in an hour:', error.message);
+  }
+}
+
 const isRefusing = (error) => Boolean(error?.providerRefusing || error?.retryAfterMs != null);
 
 function isPausedByRefusal(accountId) {
@@ -192,6 +228,8 @@ async function runAccount(account) {
       }
       if (freshInboxMail) sendAndroidWake(account.user_id).catch(() => console.warn('Android mail push unavailable'));
       if (!dedicated || errored || processed < BATCH_SIZE) break;
+      // Only once a full batch shows there is a backlog, so new mail never waits for it.
+      await skipBulkBacklog(account);
       await waitForNextBatch(BATCH_CONTINUE_MS);
       // A backlog keeps this loop going for days: stop when the account is disabled or removed,
       // and follow its current settings and tokens.
@@ -235,6 +273,7 @@ export function resetMessageBodySyncForTests({ budgetBytes = BODY_DOWNLOAD_BUDGE
   downloadBudgetBytes = budgetBytes;
   downloadWindows.clear();
   budgetLogged.clear();
+  bulkSkipAfter.clear();
 }
 
 export function startMessageBodySync(manager) {
@@ -244,6 +283,7 @@ export function startMessageBodySync(manager) {
   retryAccountAfter.clear();
   downloadWindows.clear();
   budgetLogged.clear();
+  bulkSkipAfter.clear();
 
   async function tick() {
     try {

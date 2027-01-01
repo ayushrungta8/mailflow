@@ -35,6 +35,8 @@ describe('GET /messages/:id/body waits for the background body sync', () => {
     query.mockImplementation(async (sql) => {
       if (sql.includes('UPDATE messages SET body_sync_requested_at')) {
         events.push('record');
+        // Lifts the endless lease of mail left out of the backlog.
+        expect(sql).toContain("body_sync_after = NULLIF(body_sync_after, 'infinity')");
         return { rows: [], rowCount: 1 };
       }
       if (sql.includes('SELECT m.*')) {

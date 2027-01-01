@@ -292,3 +292,35 @@ describe('Gmail background body session', () => {
     expect(socket.setTimeout).toHaveBeenLastCalledWith(300000);
   });
 });
+
+describe('listing the mail Gmail files as promotions or social', () => {
+  function gmailClient(search) {
+    const client = makeClient();
+    client.capabilities = new Map([['X-GM-EXT-1', true]]);
+    client.list = vi.fn(async () => [{ path: 'INBOX' }, { path: '[Gmail]/All Mail', specialUse: '\\All' }]);
+    client.search = vi.fn(search);
+    client.release = vi.fn();
+    client.getMailboxLock = vi.fn(async () => {
+      client.mailbox = { uidValidity: 7n };
+      return { release: client.release };
+    });
+    return client;
+  }
+
+  it('searches All Mail read-only on the dedicated session', async () => {
+    const client = gmailClient(async () => [5, 9]);
+    nextClients = [client];
+    expect(await makeMgr().listBulkMail(makeAccount('imap.gmail.com')))
+      .toEqual({ path: '[Gmail]/All Mail', uidValidity: '7', uids: [5, 9] });
+    expect(client.getMailboxLock).toHaveBeenCalledWith('[Gmail]/All Mail', { readOnly: true });
+    expect(client.search).toHaveBeenCalledWith({ gmraw: 'category:promotions OR category:social' }, { uid: true });
+    expect(client.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails on a refused search instead of reporting no promotional mail', async () => {
+    const client = gmailClient(async () => false);
+    nextClients = [client];
+    await expect(makeMgr().listBulkMail(makeAccount('imap.gmail.com'))).rejects.toThrow('Gmail category search failed');
+    expect(client.release).toHaveBeenCalledTimes(1);
+  });
+});

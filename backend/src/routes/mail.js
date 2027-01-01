@@ -743,7 +743,8 @@ router.get('/messages/:id/body', async (req, res) => {
     }
     if (prefetch) return declinePrefetch('later');
     await query(`
-      UPDATE messages SET body_sync_requested_at = NOW()
+      UPDATE messages SET body_sync_requested_at = NOW(),
+        body_sync_after = NULLIF(body_sync_after, 'infinity')
       WHERE id = $1 AND body_synced_at IS NULL
         AND (body_sync_requested_at IS NULL OR body_sync_requested_at < NOW() - interval '1 minute')
     `, [id]);

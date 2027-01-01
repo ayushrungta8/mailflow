@@ -352,3 +352,56 @@ describe('requestBodySync wake', () => {
     expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('promotional mail in the backlog', () => {
+  const body = { html: null, text: null, attachments: [], cidsComplete: true };
+  const skips = () => query.mock.calls.filter(([sql]) => sql.includes("'infinity'"));
+  const backlog = count => Array.from({ length: count }, (_, i) => message(`gmail-${i}`));
+
+  beforeEach(() => {
+    accounts = [GMAIL];
+    imapManager.fetchMessageBody.mockResolvedValue(body);
+    imapManager.listBulkMail = vi.fn(async () => ({ path: '[Gmail]/All Mail', uidValidity: '7', uids: [5, 9] }));
+  });
+
+  it('leaves it out once a full batch shows a backlog, and asks Gmail once a day', async () => {
+    claims.set(GMAIL.id, backlog(12));
+    startMessageBodySync(imapManager);
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(12);
+    expect(imapManager.listBulkMail).toHaveBeenCalledTimes(1);
+    expect(skips().map(([, params]) => params)).toEqual([[GMAIL.id, '[Gmail]/All Mail', '7', [5, 9]]]);
+
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    claims.set(GMAIL.id, backlog(4));
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(imapManager.listBulkMail).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not ask without a backlog, or for an account without a dedicated session', async () => {
+    accounts = [GMAIL, ZOHO];
+    claims.set(GMAIL.id, backlog(3));
+    claims.set(ZOHO.id, backlog(8));
+    startMessageBodySync(imapManager);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(imapManager.listBulkMail).not.toHaveBeenCalled();
+  });
+
+  it('keeps downloading when Gmail cannot answer, and asks again an hour later', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    imapManager.listBulkMail.mockRejectedValue(new Error('Gmail category search failed'));
+    claims.set(GMAIL.id, backlog(8));
+    startMessageBodySync(imapManager);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(8);
+    expect(skips()).toEqual([]);
+    expect(imapManager.listBulkMail).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('promotional'), 'Gmail category search failed');
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    claims.set(GMAIL.id, backlog(4));
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(imapManager.listBulkMail).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+});
