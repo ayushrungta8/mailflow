@@ -23,6 +23,7 @@ import { shrinkImage } from '../services/imageShrink.js';
 import { fitInlineImages } from '../services/inlineImageFit.js';
 import { needsCidRefetch, needsImageRefetch, settleCids, settledEarlier, withoutCidMarker } from '../utils/cidRefs.js';
 import { sanitizeDbText, storeFetchedBody } from '../services/messageBodyStore.js';
+import { requestBodySync } from '../services/messageBodySync.js';
 import { syncsMessageBodies } from '../services/providers.js';
 import { androidPushAlertsEnabled, androidPushEnabled } from '../services/androidPush.js';
 import { snippetFromBody, decodeMimeWords, parseRawHeaders, parseMailboxList, buildHeadersFromMessage } from '../services/messageParser.js';
@@ -741,6 +742,8 @@ router.get('/messages/:id/body', async (req, res) => {
       WHERE id = $1 AND body_synced_at IS NULL
         AND (body_sync_requested_at IS NULL OR body_sync_requested_at < NOW() - interval '1 minute')
     `, [id]);
+    requestBodySync(message.account_id).catch(err =>
+      console.warn('Background body sync wake failed:', err.message));
     return res.status(409).json({
       code: 'BODY_SYNC_PENDING',
       error: 'This message is still syncing. It will be available once MailFlow has downloaded it.',

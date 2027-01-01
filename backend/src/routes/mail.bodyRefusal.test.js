@@ -8,11 +8,13 @@ vi.mock('../middleware/auth.js', () => ({
   requireAuth: (req, _res, next) => { req.session = { userId: 'user-1' }; next(); },
 }));
 vi.mock('../index.js', () => ({ imapManager: { fetchMessageBody: vi.fn(), prefetchFolderBodies: vi.fn(), noteUserActivity: vi.fn() } }));
+vi.mock('../services/messageBodySync.js', () => ({ requestBodySync: vi.fn(async () => {}) }));
 
 import express from 'express';
 import mailRoutes from './mail.js';
 import { query } from '../services/db.js';
 import { imapManager } from '../index.js';
+import { requestBodySync } from '../services/messageBodySync.js';
 
 const MSG_ID = '4d479e4f-9b21-4013-9c07-3fbc35f275b1';
 const row = { id: MSG_ID, account_id: 'acct-1', uid: 42, folder: 'INBOX', body_html: null, body_text: null };
@@ -24,7 +26,12 @@ describe('GET /messages/:id/body while the provider refuses connections (#474)',
     base = `http://127.0.0.1:${server.address().port}`;
   });
   afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
-  beforeEach(() => { query.mockReset(); query.mockResolvedValue({ rows: [row] }); imapManager.fetchMessageBody.mockReset(); });
+  beforeEach(() => {
+    query.mockReset();
+    query.mockResolvedValue({ rows: [row] });
+    imapManager.fetchMessageBody.mockReset();
+    requestBodySync.mockClear();
+  });
 
   it('maps the typed gate error to a friendly 503, not a raw 500', async () => {
     imapManager.fetchMessageBody.mockRejectedValue(Object.assign(new Error('Mail server is limiting connections for this account'), { providerRefusing: true }));
@@ -63,6 +70,7 @@ describe('GET /messages/:id/body while the provider refuses connections (#474)',
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: 'BODY_SYNC_PENDING' });
     expect(query.mock.calls[1][0]).toContain('body_sync_requested_at');
+    expect(requestBodySync).toHaveBeenCalledWith('acct-1');
     expect(imapManager.fetchMessageBody).not.toHaveBeenCalled();
   });
 

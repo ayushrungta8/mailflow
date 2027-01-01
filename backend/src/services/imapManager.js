@@ -33,6 +33,7 @@ import { truncateFilename } from '../utils/contentDisposition.js';
 import { BLOCK, WARN } from './attachmentExtensions.js';
 import { randomBytes, randomUUID } from 'crypto';
 import { PROVIDERS, providerProfile, syncsMessageBodies, untrustedUidExpunge } from './providers.js';
+import { requestBodySync } from './messageBodySync.js';
 export { PROVIDERS, providerProfile, untrustedUidExpunge };
 
 
@@ -5791,6 +5792,11 @@ export class ImapManager {
               });
             }
           }
+        }
+
+        if (insertedCount > 0) {
+          requestBodySync(account.id).catch(err =>
+            console.warn(`Background body sync wake failed for ${logAccount(account)}:`, err.message));
         }
 
         // Inbox-ingest: hand the newly-arrived INBOX rows to any active ingest plugin so it can

@@ -4,7 +4,7 @@ vi.mock('./db.js', () => ({ query: vi.fn() }));
 vi.mock('./messageBodyStore.js', () => ({ storeFetchedBody: vi.fn() }));
 vi.mock('./androidPush.js', () => ({ sendAndroidWake: vi.fn() }));
 
-import { startMessageBodySync } from './messageBodySync.js';
+import { requestBodySync, startMessageBodySync } from './messageBodySync.js';
 import { query } from './db.js';
 import { storeFetchedBody } from './messageBodyStore.js';
 import { sendAndroidWake } from './androidPush.js';
@@ -38,7 +38,10 @@ beforeEach(() => {
   storeFetchedBody.mockResolvedValue({ stored: true });
   sendAndroidWake.mockResolvedValue();
   query.mockImplementation(async (sql, params = []) => {
-    if (sql.startsWith('SELECT * FROM email_accounts')) return { rows: accounts };
+    if (sql.startsWith('SELECT * FROM email_accounts')) {
+      if (sql.includes('WHERE id = $1')) return { rows: accounts.filter(a => a.id === params[0]) };
+      return { rows: accounts };
+    }
     if (sql.includes('WITH next_body')) {
       claimCalls.push(params[0]);
       const queue = claims.get(params[0]) || [];
@@ -206,5 +209,62 @@ describe('background message body sync', () => {
     await tickOnce();
 
     expect(sendAndroidWake).toHaveBeenCalledWith('u1');
+  });
+});
+
+describe('requestBodySync wake', () => {
+  it.each(['generic', 'busy'])('runs at once despite a %s pause', async kind => {
+    accounts = [GMAIL];
+    claims.set(GMAIL.id, [message('gmail-1')]);
+    const failure = kind === 'busy'
+      ? Object.assign(new Error('IMAP connections busy'), { poolExhausted: true })
+      : new Error('parse exploded');
+    imapManager.fetchMessageBody
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue({ html: '<p>ok</p>', text: null, attachments: [], cidsComplete: true });
+
+    startMessageBodySync(imapManager);
+    await tickOnce();
+    claims.set(GMAIL.id, [message('gmail-2')]);
+    await requestBodySync(GMAIL.id);
+
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(2);
+  });
+
+  it('never skips a provider-refusal pause', async () => {
+    accounts = [GMAIL];
+    claims.set(GMAIL.id, [message('gmail-1')]);
+    imapManager.fetchMessageBody
+      .mockRejectedValueOnce(Object.assign(new Error('limited'), { providerRefusing: true, retryAfterMs: 120_000 }))
+      .mockResolvedValue({ html: '<p>ok</p>', text: null, attachments: [], cidsComplete: true });
+
+    startMessageBodySync(imapManager);
+    await tickOnce();
+    claims.set(GMAIL.id, [message('gmail-2')]);
+    await requestBodySync(GMAIL.id);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs once more right after the current run when woken while busy', async () => {
+    accounts = [GMAIL];
+    claims.set(GMAIL.id, [message('gmail-1'), message('gmail-2')]);
+    let release;
+    imapManager.fetchMessageBody
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockResolvedValue({ html: '<p>ok</p>', text: null, attachments: [], cidsComplete: true });
+
+    startMessageBodySync(imapManager);
+    await tickOnce();
+    await requestBodySync(GMAIL.id);
+    await requestBodySync(GMAIL.id);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(1);
+
+    release({ html: '<p>one</p>', text: null, attachments: [], cidsComplete: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(2);
   });
 });
