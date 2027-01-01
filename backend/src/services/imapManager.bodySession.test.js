@@ -191,6 +191,38 @@ describe('Gmail background body session', () => {
     expect(ImapFlow).toHaveBeenCalledTimes(1);
   });
 
+  it('refreshes a reused session that has a mailbox selected before fetching', async () => {
+    const mgr = makeMgr();
+    const account = makeAccount('imap.gmail.com');
+    const client = makeClient();
+    client.noop = vi.fn(async () => true);
+    nextClients.push(client);
+    await mgr.fetchMessageBody(account, 42, 'INBOX', { background: true });
+    expect(client.noop).not.toHaveBeenCalled();
+
+    client.mailbox = { path: 'INBOX' };
+    client.fetch.mockClear();
+    await mgr.fetchMessageBody(account, 42, 'INBOX', { background: true });
+    expect(client.noop).toHaveBeenCalledTimes(1);
+    expect(client.noop.mock.invocationCallOrder[0]).toBeLessThan(client.fetch.mock.invocationCallOrder[0]);
+  });
+
+  it('drops a session whose refresh fails and still returns the body', async () => {
+    const mgr = makeMgr();
+    const account = makeAccount('imap.gmail.com');
+    const client = makeClient();
+    client.noop = vi.fn(async () => false);
+    nextClients.push(client);
+    await mgr.fetchMessageBody(account, 42, 'INBOX', { background: true });
+    client.mailbox = { path: 'INBOX' };
+    client.fetch.mockClear();
+    const body = await mgr.fetchMessageBody(account, 42, 'INBOX', { background: true });
+    expect(body.text).toBe('hello');
+    expect(client.fetch).not.toHaveBeenCalled();
+    expect(client.close).toHaveBeenCalled();
+    expect(ImapFlow).toHaveBeenCalledTimes(2);
+  });
+
   it('closes the session on error so the next fetch logs in again', async () => {
     const mgr = makeMgr();
     const account = makeAccount('imap.gmail.com');

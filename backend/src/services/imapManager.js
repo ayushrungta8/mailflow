@@ -7343,7 +7343,6 @@ export class ImapManager {
     }
   }
 
-
   _closeBodySyncSession(accountId, entry = null) {
     const sessions = this._bodySyncSessions;
     if (!sessions) return;
@@ -7429,7 +7428,19 @@ export class ImapManager {
   }
 
   async _withBodySyncSession(account, fn) {
-    const entry = await this._acquireBodySyncSession(account);
+    let entry = await this._acquireBodySyncSession(account);
+    // Kept open on a mailbox, so like a pooled session it may not know of mail delivered since
+    // (handOutPooledClient). One that cannot answer is replaced.
+    if (entry.client.mailbox) {
+      try {
+        await raceTimeout(refreshSelectedMailbox(entry.client), POOL_REFRESH_TIMEOUT_MS, 'Body sync session refresh');
+        if (!entry.client) throw new Error('IMAP body sync session closed');
+      } catch {
+        entry.users = Math.max(0, entry.users - 1);
+        this._closeBodySyncSession(account.id, entry);
+        entry = await this._acquireBodySyncSession(account);
+      }
+    }
     const lease = guardPoolLease(entry.client);
     try {
       return await fn(entry.client);
@@ -7452,7 +7463,8 @@ export class ImapManager {
     }
   }
 
-  // Uses a fresh connection to avoid lock contention with sync connection.  // Auto-retries once on transient connection errors (stale pool connection, NAT
+  // Uses a fresh connection to avoid lock contention with sync connection.
+  // Auto-retries once on transient connection errors (stale pool connection, NAT
   // timeout, half-open TCP, etc.) so a single click is enough in all common cases.
   // `background`: a prefetch nobody is waiting on, which leaves the pool's last idle session to
   // the user (see acquirePooledClient).
