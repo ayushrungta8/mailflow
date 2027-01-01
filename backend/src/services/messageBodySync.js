@@ -5,6 +5,9 @@ import { sendAndroidWake } from './androidPush.js';
 
 const SYNC_INTERVAL_MS = 10_000;
 const BATCH_SIZE = 4;
+const POOL_BUSY_PAUSE_MS = 5_000;
+const MIN_REFUSAL_PAUSE_MS = 60_000;
+const DEFAULT_ERROR_PAUSE_MS = 60_000;
 
 async function claimBody(accountId) {
   const { rows } = await query(`
@@ -44,44 +47,82 @@ async function reuseProviderBody(message) {
 }
 
 export function startMessageBodySync(imapManager) {
-  let running = false;
+  const runningAccounts = new Set();
   const retryAccountAfter = new Map();
 
-  async function tick() {
-    if (running) return;
-    running = true;
+  async function releaseClaim(message, error) {
+    const refusing = Boolean(error?.providerRefusing || error?.retryAfterMs != null);
+    if (error?.poolExhausted || refusing) {
+      await query(
+        `UPDATE messages SET body_sync_after = NULL
+         WHERE id = $1 AND body_sync_after = $2::timestamptz`,
+        [message.id, message.body_sync_claim]
+      );
+    } else {
+      await query(
+        `UPDATE messages SET body_sync_after = NOW() + interval '1 minute'
+         WHERE id = $1 AND body_sync_after = $2::timestamptz`,
+        [message.id, message.body_sync_claim]
+      );
+    }
+  }
+
+  function errorPauseMs(error) {
+    const refusing = Boolean(error?.providerRefusing || error?.retryAfterMs != null);
+    if (refusing) return Math.max(MIN_REFUSAL_PAUSE_MS, error.retryAfterMs || 0);
+    if (error?.poolExhausted) return POOL_BUSY_PAUSE_MS;
+    return DEFAULT_ERROR_PAUSE_MS;
+  }
+
+  async function runAccount(account) {
+    if (runningAccounts.has(account.id)) return;
+    runningAccounts.add(account.id);
+    let freshInboxMail = false;
     try {
-      const { rows: accounts } = await query("SELECT * FROM email_accounts WHERE enabled AND protocol = 'imap'");
-      for (const account of accounts.filter(syncsMessageBodies)) {
-        if ((retryAccountAfter.get(account.id) || 0) > Date.now()) continue;
-        retryAccountAfter.delete(account.id);
-        let freshInboxMail = false;
-        for (let index = 0; index < BATCH_SIZE; index += 1) {
-          const message = await claimBody(account.id);
-          if (!message) break;
-          try {
-            if (await reuseProviderBody(message)) continue;
-            const body = await imapManager.fetchMessageBody(account, message.uid, message.folder, { background: true, requireComplete: true });
-            // A real result includes cidsComplete even for a legitimately empty MIME body.
-            // Missing IMAP UIDs return a sentinel without it and stay eligible after the lease.
-            if (typeof body.cidsComplete === 'boolean') {
-              const stored = await storeFetchedBody(message.id, body, { over: message, complete: true });
-              if (stored.stored && message.folder.toUpperCase() === 'INBOX' && Date.now() - new Date(message.date) < 120_000) {
-                freshInboxMail = true;
-              }
+      for (let index = 0; index < BATCH_SIZE; index += 1) {
+        const message = await claimBody(account.id);
+        if (!message) break;
+        try {
+          if (await reuseProviderBody(message)) continue;
+          const body = await imapManager.fetchMessageBody(account, message.uid, message.folder, { background: true, requireComplete: true });
+          // A real result includes cidsComplete even for a legitimately empty MIME body.
+          // Missing IMAP UIDs return a sentinel without it and stay eligible after the lease.
+          if (typeof body.cidsComplete === 'boolean') {
+            const stored = await storeFetchedBody(message.id, body, { over: message, complete: true });
+            if (stored.stored && message.folder.toUpperCase() === 'INBOX' && Date.now() - new Date(message.date) < 120_000) {
+              freshInboxMail = true;
             }
-          } catch (error) {
-            retryAccountAfter.set(account.id, Date.now() + Math.max(60_000, error.retryAfterMs || 0));
-            console.warn('Background message body sync deferred:', error.message);
-            break;
           }
+        } catch (error) {
+          try {
+            await releaseClaim(message, error);
+          } catch (releaseError) {
+            console.warn('Background message body sync lease release failed:', releaseError.message);
+          }
+          retryAccountAfter.set(account.id, Date.now() + errorPauseMs(error));
+          console.warn('Background message body sync deferred:', error.message);
+          break;
         }
-        if (freshInboxMail) sendAndroidWake(account.user_id).catch(() => console.warn('Android mail push unavailable'));
       }
     } catch (error) {
       console.warn('Background message body sync failed:', error.message);
     } finally {
-      running = false;
+      runningAccounts.delete(account.id);
+      if (freshInboxMail) sendAndroidWake(account.user_id).catch(() => console.warn('Android mail push unavailable'));
+    }
+  }
+
+  async function tick() {
+    try {
+      const { rows: accounts } = await query("SELECT * FROM email_accounts WHERE enabled AND protocol = 'imap'");
+      for (const account of accounts.filter(syncsMessageBodies)) {
+        if (runningAccounts.has(account.id)) continue;
+        if ((retryAccountAfter.get(account.id) || 0) > Date.now()) continue;
+        retryAccountAfter.delete(account.id);
+        runAccount(account).catch(error => console.warn('Background message body sync failed:', error.message));
+      }
+    } catch (error) {
+      console.warn('Background message body sync failed:', error.message);
     }
   }
 
