@@ -1,25 +1,80 @@
 import { query } from './db.js';
-import { syncsMessageBodies } from './providers.js';
+import { syncsMessageBodies, providerProfile } from './providers.js';
 import { storeFetchedBody } from './messageBodyStore.js';
 import { sendAndroidWake } from './androidPush.js';
 
 const SYNC_INTERVAL_MS = 10_000;
 const BATCH_SIZE = 4;
+const BATCH_CONTINUE_MS = 1_000;
+const BODY_DOWNLOAD_BUDGET_BYTES = 1024 * 1024 * 1024;
+const BODY_DOWNLOAD_WINDOW_MS = 24 * 60 * 60 * 1000;
 const POOL_BUSY_PAUSE_MS = 5_000;
 const MIN_REFUSAL_PAUSE_MS = 60_000;
 const DEFAULT_ERROR_PAUSE_MS = 60_000;
 
 let imapManager = null;
+let downloadBudgetBytes = BODY_DOWNLOAD_BUDGET_BYTES;
 const runningAccounts = new Set();
 const pendingWakes = new Set();
 const retryAccountAfter = new Map();
+const downloadWindows = new Map(); // accountId -> { events: [{ at, bytes }], head, total }
+const budgetLogged = new Set();
+const backlogWork = new Set();
 
-async function claimBody(accountId) {
+function pruneDownloads(accountId, now) {
+  const state = downloadWindows.get(accountId);
+  if (!state) return null;
+  while (state.head < state.events.length && now - state.events[state.head].at >= BODY_DOWNLOAD_WINDOW_MS) {
+    state.total -= state.events[state.head].bytes;
+    state.head += 1;
+  }
+  if (state.head === state.events.length) {
+    downloadWindows.delete(accountId);
+    return null;
+  }
+  if (state.head > 1000) {
+    state.events.splice(0, state.head);
+    state.head = 0;
+  }
+  return state;
+}
+
+function isOverBudget(accountId, now = Date.now()) {
+  const state = pruneDownloads(accountId, now);
+  const total = state ? state.total : 0;
+  if (total < downloadBudgetBytes) budgetLogged.delete(accountId);
+  return total >= downloadBudgetBytes;
+}
+
+function recordDownload(accountId, bytes, now = Date.now()) {
+  if (!(bytes > 0)) return;
+  let state = pruneDownloads(accountId, now);
+  if (!state) {
+    state = { events: [], head: 0, total: 0 };
+    downloadWindows.set(accountId, state);
+  }
+  state.events.push({ at: now, bytes });
+  state.total += bytes;
+  if (state.total >= downloadBudgetBytes && !budgetLogged.has(accountId)) {
+    budgetLogged.add(accountId);
+    console.log(`Message body download budget reached for account ${accountId} (${downloadBudgetBytes} bytes in 24 hours); only opened or recent mail will be fetched`);
+  }
+}
+
+function bodyDownloadBytes(body) {
+  const size = value => (typeof value === 'string' ? Buffer.byteLength(value, 'utf8') : 0);
+  return size(body?.html) + size(body?.text);
+}
+
+async function claimBody(accountId, { priorityOnly = false } = {}) {
+  const priorityClause = priorityOnly
+    ? `\n        AND (body_sync_requested_at IS NOT NULL OR date >= NOW() - interval '2 days')`
+    : '';
   const { rows } = await query(`
     WITH next_body AS (
       SELECT id FROM messages
       WHERE account_id = $1 AND uid > 0 AND body_html IS NULL AND body_text IS NULL
-        AND body_synced_at IS NULL AND (body_sync_after IS NULL OR body_sync_after <= NOW())
+        AND body_synced_at IS NULL AND (body_sync_after IS NULL OR body_sync_after <= NOW())${priorityClause}
       ORDER BY body_sync_requested_at DESC NULLS LAST, date DESC NULLS LAST, id
       LIMIT 1 FOR UPDATE SKIP LOCKED
     )
@@ -30,6 +85,23 @@ async function claimBody(accountId) {
       message.body_sync_after::text AS body_sync_claim
   `, [accountId]);
   return rows[0];
+}
+
+async function hasMissingBodies(accountId) {
+  const { rows } = await query(`
+    SELECT 1 FROM messages
+    WHERE account_id = $1 AND uid > 0 AND body_html IS NULL AND body_text IS NULL
+      AND body_synced_at IS NULL
+    LIMIT 1
+  `, [accountId]);
+  return rows.length > 0;
+}
+
+async function noteBacklogFinished(account, overBudget) {
+  if (!backlogWork.has(account.id)) return;
+  if (overBudget && await hasMissingBodies(account.id)) return;
+  backlogWork.delete(account.id);
+  console.log(`Message body backlog finished for account ${account.id}`);
 }
 
 async function reuseProviderBody(message) {
@@ -80,38 +152,58 @@ function errorPauseMs(error) {
   return DEFAULT_ERROR_PAUSE_MS;
 }
 
+const waitForNextBatch = (ms) => new Promise(resolve => {
+  const timer = setTimeout(resolve, ms);
+  timer.unref?.();
+});
+
 async function runAccount(account) {
   if (runningAccounts.has(account.id)) return;
   runningAccounts.add(account.id);
+  const dedicated = Boolean(providerProfile(account).dedicatedBodySyncSession);
   let freshInboxMail = false;
   try {
-    for (let index = 0; index < BATCH_SIZE; index += 1) {
-      const message = await claimBody(account.id);
-      if (!message) break;
-      try {
-        if (await reuseProviderBody(message)) continue;
-        const body = await imapManager.fetchMessageBody(account, message.uid, message.folder, { background: true, requireComplete: true });
-        // A real result includes cidsComplete even for a legitimately empty MIME body.
-        // Missing IMAP UIDs return a sentinel without it and stay eligible after the lease.
-        if (typeof body.cidsComplete === 'boolean') {
-          const stored = await storeFetchedBody(message.id, body, { over: message, complete: true });
-          if (stored.stored && message.folder.toUpperCase() === 'INBOX' && Date.now() - new Date(message.date) < 120_000) {
-            freshInboxMail = true;
-          }
+    for (;;) {
+      let processed = 0;
+      let errored = false;
+      for (let index = 0; index < BATCH_SIZE; index += 1) {
+        const overBudget = dedicated && isOverBudget(account.id);
+        const message = await claimBody(account.id, { priorityOnly: overBudget });
+        if (!message) {
+          if (dedicated) await noteBacklogFinished(account, overBudget);
+          break;
         }
-      } catch (error) {
+        backlogWork.add(account.id);
+        processed += 1;
         try {
-          await releaseClaim(message, error);
-        } catch (releaseError) {
-          console.warn('Background message body sync lease release failed:', releaseError.message);
+          if (await reuseProviderBody(message)) continue;
+          const body = await imapManager.fetchMessageBody(account, message.uid, message.folder, { background: true, requireComplete: true });
+          // A real result includes cidsComplete even for a legitimately empty MIME body.
+          // Missing IMAP UIDs return a sentinel without it and stay eligible after the lease.
+          if (typeof body.cidsComplete === 'boolean') {
+            if (dedicated) recordDownload(account.id, bodyDownloadBytes(body));
+            const stored = await storeFetchedBody(message.id, body, { over: message, complete: true });
+            if (stored.stored && message.folder.toUpperCase() === 'INBOX' && Date.now() - new Date(message.date) < 120_000) {
+              freshInboxMail = true;
+            }
+          }
+        } catch (error) {
+          errored = true;
+          try {
+            await releaseClaim(message, error);
+          } catch (releaseError) {
+            console.warn('Background message body sync lease release failed:', releaseError.message);
+          }
+          retryAccountAfter.set(account.id, {
+            until: Date.now() + errorPauseMs(error),
+            providerRefusing: isRefusing(error),
+          });
+          console.warn('Background message body sync deferred:', error.message);
+          break;
         }
-        retryAccountAfter.set(account.id, {
-          until: Date.now() + errorPauseMs(error),
-          providerRefusing: isRefusing(error),
-        });
-        console.warn('Background message body sync deferred:', error.message);
-        break;
       }
+      if (!dedicated || errored || processed < BATCH_SIZE) break;
+      await waitForNextBatch(BATCH_CONTINUE_MS);
     }
   } catch (error) {
     console.warn('Background message body sync failed:', error.message);
@@ -150,11 +242,21 @@ export async function requestBodySync(accountId) {
   await runAccount(account);
 }
 
+export function resetMessageBodySyncForTests({ budgetBytes = BODY_DOWNLOAD_BUDGET_BYTES } = {}) {
+  downloadBudgetBytes = budgetBytes;
+  downloadWindows.clear();
+  budgetLogged.clear();
+  backlogWork.clear();
+}
+
 export function startMessageBodySync(manager) {
   imapManager = manager;
   runningAccounts.clear();
   pendingWakes.clear();
   retryAccountAfter.clear();
+  downloadWindows.clear();
+  budgetLogged.clear();
+  backlogWork.clear();
 
   async function tick() {
     try {

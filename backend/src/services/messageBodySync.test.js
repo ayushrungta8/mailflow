@@ -4,7 +4,7 @@ vi.mock('./db.js', () => ({ query: vi.fn() }));
 vi.mock('./messageBodyStore.js', () => ({ storeFetchedBody: vi.fn() }));
 vi.mock('./androidPush.js', () => ({ sendAndroidWake: vi.fn() }));
 
-import { requestBodySync, startMessageBodySync } from './messageBodySync.js';
+import { requestBodySync, startMessageBodySync, resetMessageBodySyncForTests } from './messageBodySync.js';
 import { query } from './db.js';
 import { storeFetchedBody } from './messageBodyStore.js';
 import { sendAndroidWake } from './androidPush.js';
@@ -24,16 +24,21 @@ let accounts;
 let claims;
 let leaseUpdates;
 let claimCalls;
+let claimQueries;
+let missingBacklog;
 let imapManager;
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2027-01-01T00:00:00.000Z'));
   vi.clearAllMocks();
+  resetMessageBodySyncForTests();
   accounts = [];
   claims = new Map();
   leaseUpdates = [];
   claimCalls = [];
+  claimQueries = [];
+  missingBacklog = false;
   imapManager = { fetchMessageBody: vi.fn() };
   storeFetchedBody.mockResolvedValue({ stored: true });
   sendAndroidWake.mockResolvedValue();
@@ -44,9 +49,11 @@ beforeEach(() => {
     }
     if (sql.includes('WITH next_body')) {
       claimCalls.push(params[0]);
+      claimQueries.push(sql);
       const queue = claims.get(params[0]) || [];
       return { rows: queue.length ? [queue.shift()] : [] };
     }
+    if (sql.includes('SELECT 1 FROM messages')) return { rows: missingBacklog ? [{ '?column?': 1 }] : [] };
     if (sql.includes('UPDATE messages SET body_sync_after')) {
       leaseUpdates.push({ sql, params });
       return { rowCount: 1 };
@@ -209,6 +216,67 @@ describe('background message body sync', () => {
     await tickOnce();
 
     expect(sendAndroidWake).toHaveBeenCalledWith('u1');
+  });
+});
+
+describe('Gmail backlog pacing and budget', () => {
+  it('starts the next full batch after 1s only for dedicated-session profiles', async () => {
+    accounts = [GMAIL];
+    claims.set(GMAIL.id, [1, 2, 3, 4, 5].map(i => message(`gmail-${i}`)));
+    imapManager.fetchMessageBody.mockResolvedValue({ html: null, text: null, attachments: [], cidsComplete: true });
+    startMessageBodySync(imapManager);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(5);
+  });
+
+  it('keeps Zoho on the 10s timer after a full batch', async () => {
+    accounts = [ZOHO];
+    claims.set(ZOHO.id, [1, 2, 3, 4, 5].map(i => message(`zoho-${i}`)));
+    imapManager.fetchMessageBody.mockResolvedValue({ html: null, text: null, attachments: [], cidsComplete: true });
+    startMessageBodySync(imapManager);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(5);
+  });
+
+  it('meters html+text bytes over a rolling 24h and keeps priority mail claimable over budget', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    resetMessageBodySyncForTests({ budgetBytes: 75 });
+    accounts = [GMAIL];
+    missingBacklog = true;
+    claims.set(GMAIL.id, [message('gmail-1'), message('gmail-2')]);
+    imapManager.fetchMessageBody.mockResolvedValue({ html: 'x'.repeat(60), text: 'y'.repeat(20), attachments: [], cidsComplete: true });
+    startMessageBodySync(imapManager);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(imapManager.fetchMessageBody).toHaveBeenCalledTimes(2);
+    expect(claimQueries[0]).not.toContain('body_sync_requested_at IS NOT NULL');
+    expect(claimQueries[1]).toContain("body_sync_requested_at IS NOT NULL OR date >= NOW() - interval '2 days'");
+    expect(log.mock.calls.filter(([line]) => /budget reached/i.test(line))).toHaveLength(1);
+
+    const before = claimQueries.length;
+    vi.setSystemTime(new Date(Date.now() + 25 * 3600 * 1000));
+    claims.set(GMAIL.id, [message('gmail-3')]);
+    imapManager.fetchMessageBody.mockResolvedValue({ html: 'small', text: null, attachments: [], cidsComplete: true });
+    await requestBodySync(GMAIL.id);
+    expect(claimQueries[before]).not.toContain('body_sync_requested_at IS NOT NULL');
+    log.mockRestore();
+  });
+
+  it('logs the finished backlog once', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    accounts = [GMAIL];
+    claims.set(GMAIL.id, [message('gmail-1')]);
+    imapManager.fetchMessageBody.mockResolvedValue({ html: 'ok', text: null, attachments: [], cidsComplete: true });
+    startMessageBodySync(imapManager);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(log.mock.calls.filter(([line]) => /backlog finished/i.test(line))).toHaveLength(1);
+    log.mockRestore();
   });
 });
 
