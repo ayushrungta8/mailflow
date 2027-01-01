@@ -50,6 +50,9 @@ export const PROVIDERS = {
     // pool of two, and folder status and the staleness probe reuse the pooled session (#805).
     poolSize: 2,
     secondaryOverPool: true,
+    // Gmail body sync opens one dedicated session instead of contending with the pool that
+    // folder status and reconcile hold for long passes.
+    dedicatedBodySyncSession: true,
   },
   yahoo: {
     batchSize: 100, batchDelay: 2000, errorDelay: 30000, batchesPerConn: 10,

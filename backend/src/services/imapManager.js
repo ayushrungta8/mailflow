@@ -621,6 +621,7 @@ export function clearChangedSinceIgnored() {
 // body prefetch) resume after a live body fetch. Keeps click-time fetches snappy by
 // deprioritising background traffic whenever the user is actively reading mail.
 const QUIET_WINDOW_MS = 8000;
+const BODY_SYNC_SESSION_IDLE_MS = 60 * 1000;
 
 // Fallback cadence (ms) for a plugin-declared background sync tick that omits its own
 // `sync.intervalMs`. Slower than the INBOX interval on purpose — a plugin's label folders
@@ -3140,6 +3141,7 @@ export class ImapManager {
     this._pendingNewMail = new Set(); // accountId — new mail (EXISTS) arrived while a sync was running; sync again after it
     // accountId -> how many times it was disconnected; a connect in flight stops when it changes.
     this._disconnectGeneration = new Map();
+    this._bodySyncSessions = new Map(); // accountId -> dedicated background body session
     // `${accountId}\n${folder}` -> how many mark-all-reads of it are still writing to the server.
     this._markingAllRead = new Map();
     // Pauses before each retry of a mark-all-read whose \Seen write failed (tests shorten them).
@@ -3440,6 +3442,7 @@ export class ImapManager {
             // POOL_STALL_TIMEOUT_MS closes it — the "preview hangs then eventually loads"
             // symptom after a late-notification reconnect.
             evictPool(accountId);
+            this._closeBodySyncSession(accountId);
 
             // Reconnect + catch up. If a sync was hung, the close() above makes it error and
             // release the sync lock in ~a second; _syncTick would no-op while that lock is
@@ -3870,6 +3873,7 @@ export class ImapManager {
     const expungeTimer = this._expungeDebounceTimers.get(accountId);
     if (expungeTimer) { clearTimeout(expungeTimer); this._expungeDebounceTimers.delete(accountId); }
     evictPool(accountId);
+    this._closeBodySyncSession(accountId);
   }
 
   // Effective per-host persistent-connection cap for an account: the tighter of the env default and
@@ -7339,12 +7343,122 @@ export class ImapManager {
     }
   }
 
-  // Uses a fresh connection to avoid lock contention with sync connection.
-  // Auto-retries once on transient connection errors (stale pool connection, NAT
+
+  _closeBodySyncSession(accountId, entry = null) {
+    const sessions = this._bodySyncSessions;
+    if (!sessions) return;
+    const current = sessions.get(accountId);
+    if (!current || (entry && current !== entry)) return;
+    current.closed = true;
+    if (current.idleTimer) { clearTimeout(current.idleTimer); current.idleTimer = null; }
+    if (current.client) {
+      const client = current.client;
+      current.client = null;
+      sessions.delete(accountId);
+      try { client.close(); } catch { /* already closed */ }
+    } else if (!current.opening) {
+      sessions.delete(accountId);
+    }
+  }
+
+  async _openBodySyncSession(account, entry, sessions) {
+    try {
+      const blocked = this._secondaryConnectBlocked(account.id);
+      if (blocked) {
+        const gateErr = new Error('Mail server is limiting connections for this account');
+        gateErr.providerRefusing = true;
+        gateErr.retryAfterMs = Math.max(0, blocked.until - Date.now());
+        throw gateErr;
+      }
+      const fresh = await ensureFreshToken(account);
+      const { resolved, policy } = await resolveAccountHost(fresh);
+      const client = await connectImapClient(fresh, resolved, { policy }, 30000, 'IMAP body sync connect');
+      if (entry.closed || sessions.get(account.id) !== entry) {
+        try { client.close(); } catch { /* already closed */ }
+        const closedErr = new Error('IMAP body sync session closed');
+        closedErr.bodySessionClosed = true;
+        throw closedErr;
+      }
+      entry.client = client;
+      client.on('close', () => {
+        if (entry.client !== client) return;
+        entry.client = null;
+        if (sessions.get(account.id) === entry) sessions.delete(account.id);
+      });
+      this._clearSecondaryCooldown(account.id);
+    } catch (err) {
+      if (sessions.get(account.id) === entry) sessions.delete(account.id);
+      if (!err?.providerRefusing && !err?.bodySessionClosed) {
+        const detail = extractImapError(err);
+        if (isConnectionRefusal(detail) || isAuthFailure(detail)) {
+          this._noteSecondaryRefusal(account);
+          err.secondaryBackoffArmed = true;
+        }
+      }
+      throw err;
+    }
+  }
+
+  async _acquireBodySyncSession(account) {
+    const sessions = this._bodySyncSessions ||= new Map();
+    for (;;) {
+      const entry = sessions.get(account.id);
+      if (!entry) {
+        const fresh = { client: null, opening: null, users: 0, idleTimer: null, closed: false };
+        sessions.set(account.id, fresh);
+        const opening = this._openBodySyncSession(account, fresh, sessions);
+        fresh.opening = opening;
+        try {
+          await opening;
+        } finally {
+          fresh.opening = null;
+        }
+        continue;
+      }
+      if (entry.opening) {
+        await entry.opening;
+        continue;
+      }
+      if (entry.client && !entry.closed) {
+        if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+        entry.users += 1;
+        return entry;
+      }
+      sessions.delete(account.id);
+    }
+  }
+
+  async _withBodySyncSession(account, fn) {
+    const entry = await this._acquireBodySyncSession(account);
+    const lease = guardPoolLease(entry.client);
+    try {
+      return await fn(entry.client);
+    } catch (err) {
+      const failure = lease.stalled
+        ? new Error(`IMAP command timed out: nothing received for ${POOL_STALL_TIMEOUT_MS / 1000}s`, { cause: err })
+        : err;
+      this._closeBodySyncSession(account.id, entry);
+      throw failure;
+    } finally {
+      lease.end();
+      entry.users = Math.max(0, entry.users - 1);
+      if (!entry.closed && entry.client && entry.users === 0) {
+        if (entry.idleTimer) clearTimeout(entry.idleTimer);
+        entry.idleTimer = setTimeout(() => {
+          this._closeBodySyncSession(account.id, entry);
+        }, BODY_SYNC_SESSION_IDLE_MS);
+        entry.idleTimer.unref?.();
+      }
+    }
+  }
+
+  // Uses a fresh connection to avoid lock contention with sync connection.  // Auto-retries once on transient connection errors (stale pool connection, NAT
   // timeout, half-open TCP, etc.) so a single click is enough in all common cases.
   // `background`: a prefetch nobody is waiting on, which leaves the pool's last idle session to
   // the user (see acquirePooledClient).
   async fetchMessageBody(account, uid, folder, { background = false, requireComplete = false } = {}) {
+    const profile = providerProfile(account);
+    const useDedicatedBodySession = background && Boolean(profile.dedicatedBodySyncSession);
     // While the provider is refusing secondary logins, a body click can only succeed over a
     // session that already exists. If the pool holds an idle client, use it (no new LOGIN);
     // otherwise fail fast with a typed error the route turns into a clear 503, instead of
@@ -7352,7 +7466,10 @@ export class ImapManager {
     // red raw-error box the reporter screenshotted). The wording deliberately does not
     // match isConnectionRefusal, so surfacing it can never re-arm the backoff it reports.
     const blocked = this._secondaryConnectBlocked(account.id);
-    if (blocked && !hasIdlePooledClient(connectionPools, account.id)) {
+    const existingBodySession = useDedicatedBodySession ? this._bodySyncSessions?.get(account.id) : null;
+    const hasReusableSession = hasIdlePooledClient(connectionPools, account.id)
+      || Boolean(existingBodySession && !existingBodySession.closed);
+    if (blocked && !hasReusableSession) {
       const gateErr = new Error('Mail server is limiting connections for this account');
       gateErr.providerRefusing = true;
       gateErr.retryAfterMs = Math.max(0, blocked.until - Date.now());
@@ -7669,9 +7786,19 @@ export class ImapManager {
     // size-2 pool and inheriting a frozen/half-open pooled session view that would hang the
     // fetch until the hand-out NOOP or POOL_STALL_TIMEOUT_MS closed it. Other providers keep
     // pool-first for TLS reuse.
-    const firstAcquire = providerProfile(account).preferFreshBodyFetch
-      ? withFreshLogin
-      : (acct, fn) => withFreshClient(acct, fn, { background });
+    const firstAcquire = useDedicatedBodySession
+      ? (acct, fn) => this._withBodySyncSession(acct, fn)
+      : profile.preferFreshBodyFetch
+        ? withFreshLogin
+        : (acct, fn) => withFreshClient(acct, fn, { background });
+    const wrapError = (err, detail) => {
+      const wrapped = new Error(detail);
+      wrapped.imapError = true;
+      if (err?.poolExhausted) wrapped.poolExhausted = true;
+      if (err?.providerRefusing) wrapped.providerRefusing = true;
+      if (err?.retryAfterMs != null) wrapped.retryAfterMs = err.retryAfterMs;
+      return wrapped;
+    };
     try {
       return await doFetch(firstAcquire);
     } catch (firstErr) {
@@ -7698,10 +7825,7 @@ export class ImapManager {
         // prevent, and it bypassed the gate entirely (review of d3597f5 rated this above
         // the acquire race). Rethrow instead; the route maps refusals to the friendly 503.
         if (this._secondaryConnectBlocked(account.id)) {
-          const wrapped = new Error(detail);
-          wrapped.imapError = true;
-          if (firstErr.poolExhausted) wrapped.poolExhausted = true;
-          throw wrapped;
+          throw wrapError(firstErr, detail);
         }
         try {
           return await doFetch(withFreshLogin);
@@ -7714,19 +7838,13 @@ export class ImapManager {
             console.warn(`fetchMessageBody: uid=${uid} folder=${folder} account=${logAccount(account)} — no body after retry; message may be missing on server`);
             return { html: null, text: null, attachments: [] };
           }
-          const wrapped = new Error(retryDetail);
-          wrapped.imapError = true;
-          if (retryErr.poolExhausted) wrapped.poolExhausted = true;
-          throw wrapped;
+          throw wrapError(retryErr, retryDetail);
         }
       }
-      const wrapped = new Error(detail);
-      wrapped.imapError = true;
       // Wrapping in a fresh Error dropped this flag, so the route's "account is busy" 503
       // never fired for body fetches and a pool timeout surfaced as a generic 500. Found in
       // review; pre-existing, but poolSize 1 providers make it the common case.
-      if (firstErr.poolExhausted) wrapped.poolExhausted = true;
-      throw wrapped;
+      throw wrapError(firstErr, detail);
     }
   }
 
