@@ -19,7 +19,6 @@ const pendingWakes = new Set();
 const retryAccountAfter = new Map();
 const downloadWindows = new Map(); // accountId -> { events: [{ at, bytes }], head, total }
 const budgetLogged = new Set();
-const backlogWork = new Set();
 
 function pruneDownloads(accountId, now) {
   const state = downloadWindows.get(accountId);
@@ -67,41 +66,26 @@ function bodyDownloadBytes(body) {
 }
 
 async function claimBody(accountId, { priorityOnly = false } = {}) {
+  // Checked on the one row already picked: opened mail sorts first and then the newest, so when
+  // that row is not priority none is, and filtering inside would read the whole backlog each time.
   const priorityClause = priorityOnly
-    ? `\n        AND (body_sync_requested_at IS NOT NULL OR date >= NOW() - interval '2 days')`
+    ? ` AND (next_body.body_sync_requested_at IS NOT NULL OR next_body.date >= NOW() - interval '2 days')`
     : '';
   const { rows } = await query(`
     WITH next_body AS (
-      SELECT id FROM messages
+      SELECT id, body_sync_requested_at, date FROM messages
       WHERE account_id = $1 AND uid > 0 AND body_html IS NULL AND body_text IS NULL
-        AND body_synced_at IS NULL AND (body_sync_after IS NULL OR body_sync_after <= NOW())${priorityClause}
+        AND body_synced_at IS NULL AND (body_sync_after IS NULL OR body_sync_after <= NOW())
       ORDER BY body_sync_requested_at DESC NULLS LAST, date DESC NULLS LAST, id
       LIMIT 1 FOR UPDATE SKIP LOCKED
     )
     UPDATE messages AS message
     SET body_sync_after = NOW() + interval '10 minutes'
-    FROM next_body WHERE message.id = next_body.id
+    FROM next_body WHERE message.id = next_body.id${priorityClause}
     RETURNING message.id, message.folder, message.uid, message.date, message.provider_msgid,
       message.body_sync_after::text AS body_sync_claim
   `, [accountId]);
   return rows[0];
-}
-
-async function hasMissingBodies(accountId) {
-  const { rows } = await query(`
-    SELECT 1 FROM messages
-    WHERE account_id = $1 AND uid > 0 AND body_html IS NULL AND body_text IS NULL
-      AND body_synced_at IS NULL
-    LIMIT 1
-  `, [accountId]);
-  return rows.length > 0;
-}
-
-async function noteBacklogFinished(account, overBudget) {
-  if (!backlogWork.has(account.id)) return;
-  if (overBudget && await hasMissingBodies(account.id)) return;
-  backlogWork.delete(account.id);
-  console.log(`Message body backlog finished for account ${account.id}`);
 }
 
 async function reuseProviderBody(message) {
@@ -157,23 +141,27 @@ const waitForNextBatch = (ms) => new Promise(resolve => {
   timer.unref?.();
 });
 
+async function loadAccount(accountId) {
+  const { rows } = await query(
+    "SELECT * FROM email_accounts WHERE id = $1 AND enabled AND protocol = 'imap'",
+    [accountId]
+  );
+  return rows[0];
+}
+
 async function runAccount(account) {
   if (runningAccounts.has(account.id)) return;
   runningAccounts.add(account.id);
   const dedicated = Boolean(providerProfile(account).dedicatedBodySyncSession);
-  let freshInboxMail = false;
   try {
     for (;;) {
+      let freshInboxMail = false;
       let processed = 0;
       let errored = false;
       for (let index = 0; index < BATCH_SIZE; index += 1) {
         const overBudget = dedicated && isOverBudget(account.id);
         const message = await claimBody(account.id, { priorityOnly: overBudget });
-        if (!message) {
-          if (dedicated) await noteBacklogFinished(account, overBudget);
-          break;
-        }
-        backlogWork.add(account.id);
+        if (!message) break;
         processed += 1;
         try {
           if (await reuseProviderBody(message)) continue;
@@ -202,14 +190,19 @@ async function runAccount(account) {
           break;
         }
       }
+      if (freshInboxMail) sendAndroidWake(account.user_id).catch(() => console.warn('Android mail push unavailable'));
       if (!dedicated || errored || processed < BATCH_SIZE) break;
       await waitForNextBatch(BATCH_CONTINUE_MS);
+      // A backlog keeps this loop going for days: stop when the account is disabled or removed,
+      // and follow its current settings and tokens.
+      const current = await loadAccount(account.id);
+      if (!current) break;
+      account = current;
     }
   } catch (error) {
     console.warn('Background message body sync failed:', error.message);
   } finally {
     runningAccounts.delete(account.id);
-    if (freshInboxMail) sendAndroidWake(account.user_id).catch(() => console.warn('Android mail push unavailable'));
     const rerun = pendingWakes.delete(account.id);
     if (rerun && !isPausedByRefusal(account.id)) {
       const pause = retryAccountAfter.get(account.id);
@@ -227,11 +220,7 @@ export async function requestBodySync(accountId) {
   }
   if (isPausedByRefusal(accountId)) return;
   retryAccountAfter.delete(accountId);
-  const { rows } = await query(
-    "SELECT * FROM email_accounts WHERE id = $1 AND enabled AND protocol = 'imap'",
-    [accountId]
-  );
-  const account = rows[0];
+  const account = await loadAccount(accountId);
   if (!account || !syncsMessageBodies(account)) return;
   if (runningAccounts.has(accountId)) {
     pendingWakes.add(accountId);
@@ -246,7 +235,6 @@ export function resetMessageBodySyncForTests({ budgetBytes = BODY_DOWNLOAD_BUDGE
   downloadBudgetBytes = budgetBytes;
   downloadWindows.clear();
   budgetLogged.clear();
-  backlogWork.clear();
 }
 
 export function startMessageBodySync(manager) {
@@ -256,7 +244,6 @@ export function startMessageBodySync(manager) {
   retryAccountAfter.clear();
   downloadWindows.clear();
   budgetLogged.clear();
-  backlogWork.clear();
 
   async function tick() {
     try {
