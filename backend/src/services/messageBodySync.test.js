@@ -245,7 +245,6 @@ describe('Gmail backlog pacing and budget', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     resetMessageBodySyncForTests({ budgetBytes: 75 });
     accounts = [GMAIL];
-    missingBacklog = true;
     claims.set(GMAIL.id, [message('gmail-1'), message('gmail-2')]);
     imapManager.fetchMessageBody.mockResolvedValue({ html: 'x'.repeat(60), text: 'y'.repeat(20), attachments: [], cidsComplete: true });
     startMessageBodySync(imapManager);
