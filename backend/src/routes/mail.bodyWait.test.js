@@ -79,7 +79,7 @@ describe('GET /messages/:id/body waits for the background body sync', () => {
     expect(await res.json()).toMatchObject({ code: 'BODY_SYNC_PENDING' });
     expect(elapsed).toBeGreaterThanOrEqual(7_800);
     expect(imapManager.fetchMessageBody).not.toHaveBeenCalled();
-  });
+  }, 15_000);
 
   it('stops polling once the client disconnects', async () => {
     let selects = 0;
