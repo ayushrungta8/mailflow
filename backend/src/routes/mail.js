@@ -553,6 +553,10 @@ function noteBodyRepairFailed(id) {
 // and a mail server that accepts a connection and then says nothing would otherwise hold every
 // such view for the whole fetch timeout. The fetch goes on, and stores its body when it arrives.
 const BODY_REPAIR_TIMEOUT_MS = 8000;
+// An uncached body open waits this long for the background sync, polling the row, before
+// answering 409 so the client keeps showing the syncing notice.
+const BODY_SYNC_WAIT_MS = 8000;
+const BODY_SYNC_POLL_MS = 300;
 // Repair fetches under way, by message id: the views of one message while it runs share it.
 const bodyRepairs = new Map();
 
@@ -608,7 +612,7 @@ router.get('/messages/:id/body', async (req, res) => {
   `, [id, req.session.userId]);
 
   if (!result.rows.length) return res.status(404).json({ error: 'Message not found' });
-  const message = result.rows[0];
+  let message = result.rows[0];
 
   // Return cached body if available — but re-fetch when the cached HTML still
   // contains unresolved cid: references, or http:// image URLs that were cached
@@ -624,9 +628,10 @@ router.get('/messages/:id/body', async (req, res) => {
     // CSS url(http://) in inline style attributes or <style> blocks
     /url\(\s*['"]?http:\/\//i.test(message.body_html)
   );
-  const cachedAttachments = message.attachments
-    ? (typeof message.attachments === 'string' ? JSON.parse(message.attachments) : message.attachments)
+  const parseAttachments = row => row.attachments
+    ? (typeof row.attachments === 'string' ? JSON.parse(row.attachments) : row.attachments)
     : [];
+  let cachedAttachments = parseAttachments(message);
   const cached = Boolean(message.body_html || message.body_text);
   // A body the release before served as stored, fetched again only to repair its images: one
   // settled under an earlier marker, or one an email's own images may show in now (#640). When
@@ -744,6 +749,39 @@ router.get('/messages/:id/body', async (req, res) => {
     `, [id]);
     requestBodySync(message.account_id).catch(err =>
       console.warn('Background body sync wake failed:', err.message));
+
+    const clientGone = () => Boolean(req.aborted || res.destroyed || res.writableEnded);
+    const waitForPoll = ms => new Promise(resolve => {
+      if (clientGone()) return resolve();
+      const done = () => {
+        clearTimeout(timer);
+        res.off('close', done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      res.once('close', done);
+    });
+    const deadline = Date.now() + BODY_SYNC_WAIT_MS;
+    for (;;) {
+      if (clientGone()) return;
+      const { rows } = await query(`
+        SELECT m.*, a.user_id, a.imap_host, a.oauth_provider, a.protocol, u.preferences FROM messages m
+        JOIN email_accounts a ON m.account_id = a.id
+        JOIN users u ON u.id = a.user_id
+        WHERE m.id = $1 AND a.user_id = $2
+      `, [id, req.session.userId]);
+      const updated = rows[0];
+      if (updated && (updated.body_html != null || updated.body_text != null || updated.body_synced_at)) {
+        message = updated;
+        cachedAttachments = parseAttachments(updated);
+        return serveCached();
+      }
+      if (clientGone()) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await waitForPoll(Math.min(BODY_SYNC_POLL_MS, remaining));
+    }
+    if (clientGone()) return;
     return res.status(409).json({
       code: 'BODY_SYNC_PENDING',
       error: 'This message is still syncing. It will be available once MailFlow has downloaded it.',

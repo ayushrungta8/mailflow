@@ -64,6 +64,7 @@ const THREAD = [
   { id: 'm3', account_id: 'acct', folder: 'INBOX', message_id: '<3@x>', subject: 'Re: Welcome', from_email: 'a@x.z', from_name: 'Ana', date: '2026-01-03T10:00:00Z', is_read: false, snippet: 'newest' },
 ];
 const bodyRequests = [];
+const pendingBodyIds = new Set();
 const bulkReads = [];
 let blockImages = false;
 let textOnly = false;
@@ -80,6 +81,9 @@ globalThis.fetch = async (url, opts = {}) => {
   const id = /\/messages\/([^/]+)\/body/.exec(u)?.[1];
   if (id) {
     bodyRequests.push(id);
+    if (pendingBodyIds.has(id)) {
+      return { ok: false, status: 409, json: async () => ({ error: 'This message is still syncing.', code: 'BODY_SYNC_PENDING' }) };
+    }
     const remote = u.includes('remoteImages=1');
     if (remote) remoteBodyRequests.push(id);
     if (textOnly) return { ok: true, status: 200, json: async () => ({ html: '', text: `plain body of ${id}`, attachments: [] }) };
@@ -317,6 +321,37 @@ describe('conversation pane', () => {
     await React.act(async () => { open.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
     await React.act(async () => { await new Promise(r => setTimeout(r, 50)); });
     assert.equal(bodyRequests.length, before, 'a body already loaded is kept');
+  });
+
+  test('collapsing a card stops retrying a body that is still syncing', async (t) => {
+    pendingBodyIds.add('m2');
+    t.after(() => pendingBodyIds.delete('m2'));
+    const before = bodyRequests.filter(id => id === 'm2').length;
+    await React.act(async () => {
+      root.render(React.createElement(ConversationPane, { key: 'sync-collapse', threadId: '<1@x>', folder: 'INBOX', selectedMessageId: 'm2' }));
+    });
+    await React.act(async () => { await new Promise(r => setTimeout(r, 50)); });
+    const card = document.querySelector('[data-message-id="m2"]');
+    const toggle = card.querySelector('button[aria-expanded]');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(bodyRequests.filter(id => id === 'm2').length, before + 1, 'the first request went out');
+    await React.act(async () => { toggle.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
+    await React.act(async () => { await new Promise(r => setTimeout(r, 5200)); });
+    assert.equal(bodyRequests.filter(id => id === 'm2').length, before + 1, 'no retry after collapsing');
+  });
+
+  test('unmounting stops retrying a body that is still syncing', async (t) => {
+    pendingBodyIds.add('m1');
+    t.after(() => pendingBodyIds.delete('m1'));
+    const before = bodyRequests.filter(id => id === 'm1').length;
+    await React.act(async () => {
+      root.render(React.createElement(ConversationPane, { key: 'sync-unmount', threadId: '<1@x>', folder: 'INBOX', selectedMessageId: 'm1' }));
+    });
+    await React.act(async () => { await new Promise(r => setTimeout(r, 50)); });
+    assert.equal(bodyRequests.filter(id => id === 'm1').length, before + 1, 'the first request went out');
+    await React.act(async () => { root.render(null); });
+    await React.act(async () => { await new Promise(r => setTimeout(r, 5200)); });
+    assert.equal(bodyRequests.filter(id => id === 'm1').length, before + 1, 'no retry after unmounting');
   });
 
   test('an opened card renders the attachments its body carries (#634)', async (t) => {

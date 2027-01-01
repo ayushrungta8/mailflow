@@ -1,4 +1,6 @@
 const RETRYABLE_BODY_ERROR = /not found|Command failed|Command canceled|timed out|ECONNRESET|socket hang up|EPIPE/i;
+const SYNC_RETRY_DELAY_MS = 2000;
+const SYNC_RETRY_WINDOW_MS = 5 * 60 * 1000;
 
 export async function fetchMessageBodyWithRetry(messageId, {
   load,
@@ -9,22 +11,27 @@ export async function fetchMessageBodyWithRetry(messageId, {
   isCancelled = () => false,
   onSyncPending,
 }) {
-  try {
-    return await load(messageId, remoteImages);
-  } catch (error) {
-    const syncing = error.code === 'BODY_SYNC_PENDING';
-    if ((!syncing && !RETRYABLE_BODY_ERROR.test(error.message)) || attempts <= 0 || isCancelled()) throw error;
-    if (syncing) onSyncPending?.(error.message);
-    await wait(syncing ? delay * 10 : delay);
-    if (isCancelled()) throw error;
-    return fetchMessageBodyWithRetry(messageId, {
-      load,
-      remoteImages,
-      attempts: attempts - 1,
-      delay: delay * 2,
-      wait,
-      isCancelled,
-      onSyncPending,
-    });
+  let remainingAttempts = attempts;
+  let retryDelay = delay;
+  let remainingSyncRetries = Math.ceil(SYNC_RETRY_WINDOW_MS / SYNC_RETRY_DELAY_MS);
+  for (;;) {
+    try {
+      return await load(messageId, remoteImages);
+    } catch (error) {
+      if (isCancelled()) throw error;
+      if (error.code === 'BODY_SYNC_PENDING') {
+        onSyncPending?.(error.message);
+        if (remainingSyncRetries <= 0) throw error;
+        remainingSyncRetries -= 1;
+        await wait(SYNC_RETRY_DELAY_MS);
+        if (isCancelled()) throw error;
+        continue;
+      }
+      if (!RETRYABLE_BODY_ERROR.test(error.message) || remainingAttempts <= 0) throw error;
+      remainingAttempts -= 1;
+      await wait(retryDelay);
+      retryDelay *= 2;
+      if (isCancelled()) throw error;
+    }
   }
 }

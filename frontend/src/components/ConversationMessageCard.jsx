@@ -115,10 +115,11 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
   // the effect re-run on its own setLoading, and the re-run's cleanup cancelled the request
   // it had just started, so the card sat on the loading skeleton forever.
   const fetchedRef = useRef(null);
+  const requestRef = useRef(0);
 
   // The body is fetched the first time this card is opened and kept afterwards, so
-  // collapsing and reopening does not cost another round trip. Collapsing mid-flight does
-  // not abort it either: the reply is cheap to keep and makes reopening instant.
+  // collapsing and reopening does not cost another round trip. Collapsing while a body is
+  // still syncing stops the retry loop; reopening fetches it again.
   useEffect(() => {
     if (!expanded || fetchedRef.current === message.id) return;
     fetchedRef.current = message.id;
@@ -131,12 +132,17 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
     }
     setLoading(true);
     setError(null);
+    let cancelled = false;
+    let settled = false;
+    const request = ++requestRef.current;
     fetchMessageBodyWithRetry(message.id, {
       load: (id, remoteImages) => api.getMessageBody(id, remoteImages),
-      isCancelled: () => !mountedRef.current,
+      isCancelled: () => cancelled || !mountedRef.current,
       onSyncPending: setError,
     })
       .then(data => {
+        settled = true;
+        if (request !== requestRef.current) return;
         bodyCache.set(message.id, data);
         if (mountedRef.current) {
           setBody(data);
@@ -144,12 +150,23 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
         }
       })
       .catch(err => {
-        if (!mountedRef.current) return;
+        settled = true;
+        if (!mountedRef.current || request !== requestRef.current) return;
+        if (cancelled) {
+          if (fetchedRef.current === message.id) fetchedRef.current = null;
+          return;
+        }
         setError(err.message);
         // Let reopening try again rather than leaving the card permanently broken.
         fetchedRef.current = null;
       })
-      .finally(() => { if (mountedRef.current) setLoading(false); });
+      .finally(() => {
+        if (mountedRef.current && request === requestRef.current) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      if (!settled && fetchedRef.current === message.id) fetchedRef.current = null;
+    };
   }, [expanded, message.id]);
 
   const loadedBody = async () => body;

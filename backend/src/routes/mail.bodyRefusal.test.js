@@ -65,10 +65,19 @@ describe('GET /messages/:id/body while the provider refuses connections (#474)',
   });
 
   it('queues an uncached Gmail message in the background without live IMAP on open', async () => {
-    query.mockResolvedValue({ rows: [{ ...row, protocol: 'imap', imap_host: 'imap.gmail.com' }] });
+    let selects = 0;
+    query.mockImplementation(async (sql) => {
+      if (sql.includes('UPDATE messages SET body_sync_requested_at')) return { rows: [], rowCount: 1 };
+      if (sql.includes('SELECT m.*')) {
+        selects += 1;
+        if (selects === 1) return { rows: [{ ...row, protocol: 'imap', imap_host: 'imap.gmail.com' }] };
+        return { rows: [{ ...row, protocol: 'imap', imap_host: 'imap.gmail.com', body_html: '<p>arrived</p>', body_text: 'arrived', snippet: 'arrived' }] };
+      }
+      return { rows: [row] };
+    });
     const res = await fetch(`${base}/api/mail/messages/${MSG_ID}/body`);
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: 'BODY_SYNC_PENDING' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ text: 'arrived' });
     expect(query.mock.calls[1][0]).toContain('body_sync_requested_at');
     expect(requestBodySync).toHaveBeenCalledWith('acct-1');
     expect(imapManager.fetchMessageBody).not.toHaveBeenCalled();
